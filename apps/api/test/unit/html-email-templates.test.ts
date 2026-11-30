@@ -17,3 +17,13 @@ it('rejects dynamic attributes and requires usable authentication actions after 
 it('converts legacy plain templates into editable HTML without expanding placeholders',()=>{
  const html=plainTemplateHtml('Hello {{name}}\n{{action_url}}\n<plain>');expect(html).toContain('{{name}}');expect(html).toContain('href="{{action_url}}"');expect(html).toContain('&lt;plain&gt;');
 });
+it('rejects empty anchors and text that merely describes the required href',()=>{
+ for(const html of ['<p>Use href="{{action_url}}" here</p>','<p>Hello</p><a href="{{action_url}}"></a>','<p>Hello</p><a href="{{action_url}}">&nbsp;</a>'])expect(()=>validateEmailTemplate('auth_recovery','Reset','{{action_url}}',html)).toThrow();
+});
+it('preserves legacy plaintext line breaks in an untouched HTML preview',()=>{
+ for(const body of ['Hello {{name}},\n\nReset your password.\n\n{{action_url}}\n\nRUOStack','First line\n\nSecond line\n{{action_url}}']){const values={name:'Person',action_url:'https://app.test/reset'};expect(renderEmailTemplate('auth_recovery',values,{subject:'Reset',body,htmlBody:plainTemplateHtml(body)}).text).toBe(renderEmailTemplate('auth_recovery',values,{subject:'Reset',body}).text);}
+});
+it('allows real links to expand beyond the authored HTML size limit',()=>{
+ const htmlBody='<img src="data:image/png;base64,'+'A'.repeat(99600)+'"><a href="{{action_url}}">Reset</a>';
+ expect(()=>renderEmailTemplate('auth_recovery',{action_url:'https://app.test/'+ 'x'.repeat(800)},{subject:'Reset',body:'{{action_url}}',htmlBody})).not.toThrow();
+});

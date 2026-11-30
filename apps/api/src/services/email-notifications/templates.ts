@@ -1,4 +1,4 @@
-import {sanitizeEmailHtml,htmlToPlainText} from './html.ts';
+import {sanitizeEmailHtml,htmlToPlainText,hasUsableActionLink} from './html.ts';
 export type TemplateAudience='customer'|'admin'|'both';
 export interface TemplateDefinition {audience:TemplateAudience;recipients:string;label:string;subject:string;body:string;sensitive:boolean;required:string[]}
 const definitions: Record<string,[string,string?]> = {
@@ -43,7 +43,7 @@ export function validateEmailTemplate(type:string,subject:string,body:string,htm
  if(cleanHtml!=null&&requiredContent.length>20000)throw Error('Plain-text message must be at most 20,000 characters');
  if(cleanHtml!=null&&!requiredContent.trim())throw Error('HTML must contain readable message text');
  for(const required of def.required)if(!new RegExp(`{{\\s*${required}\\s*}}`).test(requiredContent))throw new Error(`Required placeholder: ${required}`);
- if(cleanHtml!=null&&def.required.includes('action_url')&&!cleanHtml.includes('href="{{action_url}}"'))throw Error('Authentication email requires a link with href="{{action_url}}"');
+ if(cleanHtml!=null&&def.required.includes('action_url')&&!hasUsableActionLink(cleanHtml))throw Error('Authentication email requires a link with href="{{action_url}}"');
 }
 const escape=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
 export function renderEmailTemplate(type:string,values:TemplateValues,override?:{subject:string;body:string;htmlBody?:string|null}){
@@ -57,7 +57,7 @@ export function renderEmailTemplate(type:string,values:TemplateValues,override?:
    if(key==='action_url'&&value){const url=new URL(value);if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw Error('Unsafe action URL');}
    return escape(value);
   });
-  const html=sanitizeEmailHtml(rendered);return {subject,html,text:htmlToPlainText(html)};
+  const html=sanitizeEmailHtml(rendered,true);return {subject,html,text:htmlToPlainText(html)};
  }
  const htmlBody=template.body.split(/({{\s*[a-z_]+\s*}})/g).map(part=>{
   const match=/^{{\s*([a-z_]+)\s*}}$/.exec(part);if(!match)return escape(part);
@@ -70,6 +70,6 @@ export function renderEmailTemplate(type:string,values:TemplateValues,override?:
 export const SAMPLE_VALUES:TemplateValues={name:'Sample user',account:'Sample account',email:'sample@example.test',role:'owner',details:'This is a preview. No real account information or credentials are included.',action_url:'https://example.test/action',code:'123456'};
 
 export function plainTemplateHtml(body:string){
- const content=body.split(/({{\s*action_url\s*}})/g).map(part=>/^{{\s*action_url\s*}}$/.test(part)?'<a href="{{action_url}}">{{action_url}}</a>':escape(part)).join('');
+ const content=body.split(/({{\s*action_url\s*}})/g).map(part=>/^{{\s*action_url\s*}}$/.test(part)?'<a href="{{action_url}}">{{action_url}}</a>':escape(part).replace(/\r?\n/g,'<br>')).join('');
  return `<div style="font-family:Arial,sans-serif;line-height:1.5;white-space:pre-wrap">${content}</div>`;
 }
