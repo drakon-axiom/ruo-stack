@@ -1,0 +1,11 @@
+import {useEffect,useState} from 'react';
+import {Link} from 'react-router-dom';
+import {Button,Card,Field,Input,Logo} from '@ruostack/ui';
+import {api} from '../lib/api.js';
+export function CreatePassword(){
+ const [token]=useState(()=>new URLSearchParams(window.location.hash.slice(1)).get('token')??'');
+ const [password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[done,setDone]=useState(false);
+ useEffect(()=>{window.history.replaceState(null,'',window.location.pathname);},[]);
+ async function submit(e:React.FormEvent){e.preventDefault();setError('');if(password!==confirm){setError('Passwords must match.');return;}setBusy(true);try{await api('/auth/admin/invitation/accept',{method:'POST',auth:false,body:{token,password}});setPassword('');setConfirm('');setDone(true);}catch(e){setError(e instanceof Error?e.message:'Could not create password. Try again.');}finally{setBusy(false);}}
+ return <div className="grid min-h-screen place-items-center bg-canvas px-4"><Card className="w-full max-w-sm p-7"><Logo variant="full" className="mb-6 text-accent"/><h1 className="mb-3 text-xl font-bold">Create your admin password</h1>{done?<><p className="mb-4">Your password is ready. Sign in to set up your authenticator app and finish onboarding.</p><Link to="/login" className="text-accent">Continue to sign in</Link></>:!/^[A-Za-z0-9_-]{43}$/.test(token)?<p role="alert">Open the invitation link from your email. If it expired, ask your administrator to resend it.</p>:<form onSubmit={submit}>{error&&<p role="alert" className="mb-3 text-danger">{error}</p>}<p className="mb-4 text-sm text-content-muted">Choose at least 12 characters. You’ll set up MFA after signing in.</p><Field label="Password"><Input aria-label="Password" type="password" autoComplete="new-password" minLength={12} maxLength={72} required value={password} onChange={e=>setPassword(e.target.value)}/></Field><Field label="Confirm password"><Input aria-label="Confirm password" type="password" autoComplete="new-password" required value={confirm} onChange={e=>setConfirm(e.target.value)}/></Field><Button className="w-full" loading={busy}>Create password</Button></form>}</Card></div>;
+}

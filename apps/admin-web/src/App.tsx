@@ -1,3 +1,4 @@
+import {CreatePassword} from './screens/CreatePassword.js';
 import { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './lib/auth.js';
@@ -52,6 +53,7 @@ function ComingSoon({ title }: { title: string }) {
 export function App() {
   return (
     <Routes>
+      <Route path="/create-password" element={<CreatePassword />} />
       <Route path="/login" element={<Login />} />
       <Route path="/catalog" element={<Protected><Catalog /></Protected>} />
       <Route path="/catalog/import" element={<Protected><CatalogImport /></Protected>} />

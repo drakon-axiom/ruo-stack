@@ -1,3 +1,5 @@
+import {z} from 'zod';
+import {invitationHash} from '../services/admin-invitations.ts';
 import {writeAudit} from '../audit.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import jwt from 'jsonwebtoken';
@@ -7,7 +9,7 @@ import { AdminLoginSchema, AdminMfaVerifySchema } from '@ruostack/shared';
 import { getClients } from '../clients.ts';
 import { loadConfig } from '../config.ts';
 import { signAdminAccessToken } from '../auth/admin-jwt.ts';
-import { decryptSecret, encryptSecret, hashToken, randomToken, verifyPassword } from '../crypto.ts';
+import { decryptSecret, encryptSecret, hashToken, randomToken, hashPassword, verifyPassword } from '../crypto.ts';
 import { BadRequest, Unauthorized } from '../errors.ts';
 
 const ENROLL_PURPOSE = 'admin_mfa_enroll';
@@ -86,6 +88,25 @@ function enrollmentBearer(req: FastifyRequest): string {
 export async function adminAuthRoutes(app: FastifyInstance): Promise<void> {
   const { prisma } = getClients();
   const cfg = loadConfig();
+
+  app.post('/auth/admin/invitation/accept',{config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async req=>{
+    const body=z.object({token:z.string().regex(/^[A-Za-z0-9_-]{43}$/),password:z.string().min(12).refine(p=>Buffer.byteLength(p,'utf8')<=72,'Password must be at most 72 bytes')}).parse(req.body);
+    const tokenHash=invitationHash(body.token);
+    const found=await prisma.adminPasswordResetToken.findUnique({where:{tokenHash}});
+    const invalid=()=>BadRequest('invalid_invitation','This invitation is invalid, expired or already used. Ask your administrator to resend it.');
+    if(!found||found.usedAt||found.expiresAt<=new Date())throw invalid();
+    const passwordHash=await hashPassword(body.password);
+    await prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM admin_user WHERE id=${found.adminUserId}::uuid FOR UPDATE`;
+      const admin=await tx.adminUser.findUnique({where:{id:found.adminUserId}});
+      const invite=await tx.adminPasswordResetToken.findUnique({where:{tokenHash}});
+      if(!admin||admin.status!=='active'||admin.mfaEnabled||admin.lastLoginAt||!invite||invite.usedAt||invite.expiresAt<=new Date())throw invalid();
+      await tx.adminPasswordResetToken.updateMany({where:{adminUserId:admin.id,usedAt:null},data:{usedAt:new Date()}});
+      await tx.adminUser.update({where:{id:admin.id},data:{passwordHash,mfaEnrollmentHash:null,mfaEnrollmentExpiresAt:null,mfaPendingSecret:null}});
+      await tx.adminSession.updateMany({where:{adminUserId:admin.id,revokedAt:null},data:{revokedAt:new Date()}});
+      await writeAudit(tx,{actorType:'admin',actorId:admin.id,action:'admin.password_created',targetType:'admin_user',targetId:admin.id,ip:req.ip});
+    });return {ok:true};
+  });
 
   // ── Login ─────────────────────────────────────────────────────────────────
   // Password → TOTP required → access + refresh. Login CANNOT complete without a

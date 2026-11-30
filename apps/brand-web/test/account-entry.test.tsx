@@ -1,0 +1,14 @@
+import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {MemoryRouter,Routes,Route} from 'react-router-dom';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
+import {Login,Reset} from '../src/screens/Auth.js';
+const f=vi.hoisted(()=>({otp:vi.fn(),update:vi.fn(),complete:vi.fn(),auth:{session:null as any,loading:false,linkError:'',passwordSetupRequired:false}}));
+vi.mock('../src/lib/supabase.js',()=>({supabase:{auth:{signInWithOtp:f.otp,updateUser:f.update}}}));
+vi.mock('../src/lib/auth.js',()=>({useAuth:()=>({...f.auth,completePasswordSetup:f.complete})}));
+vi.mock('../src/lib/api.js',()=>({signupBrand:vi.fn(),ApiError:Error}));
+beforeEach(()=>{f.auth={session:null,loading:false,linkError:'',passwordSetupRequired:false};f.otp.mockResolvedValue({error:null});f.update.mockResolvedValue({error:null});});
+afterEach(()=>{cleanup();vi.resetAllMocks();});
+it('requests a magic link for existing accounts only without requiring a password',async()=>{render(<MemoryRouter><Login/></MemoryRouter>);fireEvent.change(screen.getByPlaceholderText('Email'),{target:{value:'member@test.local'}});fireEvent.click(screen.getByRole('button',{name:'Email me a sign-in link'}));await waitFor(()=>expect(f.otp).toHaveBeenCalledWith({email:'member@test.local',options:{shouldCreateUser:false,emailRedirectTo:`${window.location.origin}/login`}}));expect(await screen.findByText(/If an account exists/)).toBeTruthy();});
+it('waits for the invitation session and refuses password mismatch',async()=>{f.auth.loading=true;const view=render(<MemoryRouter><Reset create/></MemoryRouter>);expect(screen.queryByRole('button',{name:'Create password'})).toBeNull();f.auth.loading=false;f.auth.session={user:{id:'u'}};view.rerender(<MemoryRouter><Reset create/></MemoryRouter>);fireEvent.change(screen.getByLabelText('New password'),{target:{value:'Test-password-123'}});fireEvent.change(screen.getByLabelText('Confirm password'),{target:{value:'different-password'}});fireEvent.click(screen.getByRole('button',{name:'Create password'}));expect(f.update).not.toHaveBeenCalled();expect(screen.getByText(/Passwords must match/)).toBeTruthy();});
+it('routes an established magic-link session to the account screen',async()=>{f.auth.session={user:{id:'u'}};render(<MemoryRouter initialEntries={['/login']}><Routes><Route path="/login" element={<Login/>}/><Route path="/app/account" element={<p>Account opened</p>}/></Routes></MemoryRouter>);expect(await screen.findByText('Account opened')).toBeTruthy();});
+it('shows expired-link recovery without offering password update for a missing session',()=>{render(<MemoryRouter><Reset create/></MemoryRouter>);expect(screen.queryByRole('button',{name:'Create password'})).toBeNull();expect(screen.getByRole('link',{name:'Request a new password link'})).toBeTruthy();});

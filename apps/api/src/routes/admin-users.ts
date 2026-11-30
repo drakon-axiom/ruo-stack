@@ -1,4 +1,4 @@
-import {queueEmail} from '../services/email-notifications/delivery.ts';
+import {queueAdminInvitation} from '../services/admin-invitations.ts';
 import {loadConfig} from '../config.ts';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -52,8 +52,7 @@ export async function adminUsersRoutes(app: FastifyInstance): Promise<void> {
     return { admins: admins.map(publicAdmin) };
   });
 
-  // Create admin + invite. Issues an initial password emailed via EmailAdapter
-  // (option a). The invitee enrolls TOTP on first login.
+  // Create admin with an unknowable initial password; email one-use setup link.
   app.post('/api/admin/admins', { preHandler: requireAdmin('admin_users', 'write') }, async (req, reply) => {
     const body = AdminCreateSchema.parse(req.body);
     const dup = await prisma.adminUser.findUnique({ where: { email: body.email } });
@@ -79,11 +78,24 @@ export async function adminUsersRoutes(app: FastifyInstance): Promise<void> {
         after: { email: a.email, role: a.role },
         ip: req.ip,
       });
-      await queueEmail(tx,{key:`admin-invite:${a.id}`,type:'admin_invitation',to:a.email,values:{name:a.fullName,account:'RUOStack Admin',role:a.role,details:`Role: ${a.role}\nTemporary password: ${initialPassword}\nEnroll MFA on first login.`,action_url:`${loadConfig().ADMIN_PORTAL_URL}/login`}});
+      await queueAdminInvitation(tx,a);
       return a;
     });
 
     return reply.code(201).send({ ...publicAdmin(created), email_queued: true });
+  });
+
+  app.post('/api/admin/admins/:id/invite', {preHandler:requireAdmin('admin_users','write'),config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async req=>{
+    const {id}=z.object({id:z.string().uuid()}).parse(req.params);
+    await prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM admin_user WHERE id=${id}::uuid FOR UPDATE`;
+      const admin=await tx.adminUser.findUnique({where:{id}});
+      if(!admin)throw NotFound('Admin not found');
+      if(admin.status!=='active'||admin.mfaEnabled||admin.lastLoginAt)throw Conflict('invite_not_pending','Only active admins who have not completed onboarding can be invited');
+      await queueAdminInvitation(tx,admin);
+      await writeAudit(tx,{actorType:'admin',actorId:req.admin!.adminUserId,action:'admin.invitation_resent',targetType:'admin_user',targetId:id,ip:req.ip});
+    });
+    return {email_queued:true};
   });
 
   // Grant/revoke role — super_admin only (role_grants surface).

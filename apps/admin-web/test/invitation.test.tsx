@@ -1,0 +1,7 @@
+import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {afterEach,expect,it,vi} from 'vitest';
+import {MemoryRouter} from 'react-router-dom';
+import {CreatePassword} from '../src/screens/CreatePassword.js';
+const f=vi.hoisted(()=>({api:vi.fn()}));vi.mock('../src/lib/api.js',()=>({api:f.api}));
+afterEach(()=>{cleanup();vi.resetAllMocks();window.history.replaceState(null,'','/');});
+it('reads a fragment invitation, requires matching passwords and offers sign-in after creation',async()=>{const token='a'.repeat(43);window.history.replaceState(null,'',`/create-password#token=${token}`);f.api.mockResolvedValue({ok:true});render(<MemoryRouter><CreatePassword/></MemoryRouter>);expect(window.location.hash).toBe('');fireEvent.change(screen.getByLabelText('Password'),{target:{value:'New-password-123!'}});fireEvent.change(screen.getByLabelText('Confirm password'),{target:{value:'different-password'}});fireEvent.click(screen.getByRole('button',{name:'Create password'}));expect(f.api).not.toHaveBeenCalled();expect(screen.getByRole('alert').textContent).toContain('match');fireEvent.change(screen.getByLabelText('Confirm password'),{target:{value:'New-password-123!'}});fireEvent.click(screen.getByRole('button',{name:'Create password'}));await waitFor(()=>expect(f.api).toHaveBeenCalledWith('/auth/admin/invitation/accept',{method:'POST',auth:false,body:{token,password:'New-password-123!'}}));expect(await screen.findByRole('link',{name:'Continue to sign in'})).toBeTruthy();});

@@ -7,3 +7,6 @@ it('uses the correct reversed hash mapping for secure email changes',()=>{const 
 it('denies unsafe redirects and missing security material',()=>{expect(()=>authEmailMessages({...base,email_data:{...base.email_data,redirect_to:'https://evil.test'}},'https://project.supabase.co','https://app.test')).toThrow();expect(()=>authEmailMessages({...base,email_data:{email_action_type:'recovery'}},'https://project.supabase.co','https://app.test')).toThrow();});
 
 it('sends email change security warnings to the previous address',()=>{expect(authEmailMessages({user:{email:'new@test.local'},email_data:{email_action_type:'email_changed_notification',old_email:'old@test.local'}},'https://project.supabase.co','https://app.test')[0]?.to).toBe('old@test.local');});
+it('forces invitation and recovery links to password screens even when the provider supplied the portal root',()=>{
+ for(const [type,path] of [['invite','/create-password'],['recovery','/reset']]){const out=authEmailMessages({user:{email:'person@test.local'},email_data:{email_action_type:type,token_hash:'hash',redirect_to:'https://app.test/'}},'https://project.supabase.co','https://app.test');expect(new URL(out[0]!.values.action_url!).searchParams.get('redirect_to')).toBe(`https://app.test${path}`);}
+});

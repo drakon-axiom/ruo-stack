@@ -44,8 +44,9 @@ function ScreenFallback() {
 }
 
 function Protected({ children }: { children: React.ReactNode }) {
-  const { session, loading } = useAuth();
+  const { session, loading,passwordSetupRequired } = useAuth();
   if (loading) return <div className="grid min-h-screen place-items-center bg-canvas text-content-muted">Loading…</div>;
+  if(passwordSetupRequired&&session)return <Navigate to="/create-password" replace />;
   if (!session) return <Navigate to="/login" replace />;
   return (
     <Shell>
@@ -76,6 +77,7 @@ export function App() {
       <Route path="/signup" element={<Signup />} />
       <Route path="/login" element={<Login />} />
       <Route path="/forgot" element={<Forgot />} />
+      <Route path="/create-password" element={<Reset create />} />
       <Route path="/reset" element={<Reset />} />
 
       <Route path="/app/overview" element={<Protected><Overview /></Protected>} />

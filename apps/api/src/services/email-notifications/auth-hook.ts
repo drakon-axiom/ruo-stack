@@ -6,7 +6,10 @@ const shape=z.object({user:z.object({email:z.string().email(),new_email:z.string
 const types:Record<string,string>={signup:'auth_confirmation',invite:'auth_invitation',magiclink:'auth_magic_link',email:'auth_magic_link',recovery:'auth_recovery',email_change:'auth_email_change',reauthentication:'auth_reauthentication',password_changed_notification:'auth_password_changed',email_changed_notification:'auth_email_changed',phone_changed_notification:'auth_phone_changed',identity_linked_notification:'auth_identity_linked',identity_unlinked_notification:'auth_identity_unlinked',mfa_factor_enrolled_notification:'auth_mfa_enrolled',mfa_factor_unenrolled_notification:'auth_mfa_removed'};
 export function authEmailMessages(raw:unknown,supabaseUrl:string,portalUrl:string):{type:string;to:string;values:TemplateValues}[]{
  const {user,email_data:e}=shape.parse(raw);const type=types[e.email_action_type];if(!type)throw Error('Unsupported auth email action');
- const redirect=new URL(e.redirect_to||portalUrl);if(redirect.origin!==new URL(portalUrl).origin||redirect.username||redirect.password)throw Error('Unexpected auth redirect');
+ let redirect=new URL(e.redirect_to||portalUrl);if(redirect.origin!==new URL(portalUrl).origin||redirect.username||redirect.password)throw Error('Unexpected auth redirect');
+ if(e.email_action_type==='invite')redirect=new URL('/create-password',portalUrl);
+ if(e.email_action_type==='recovery')redirect=new URL('/reset',portalUrl);
+ if(['signup','magiclink','email'].includes(e.email_action_type))redirect=new URL('/login',portalUrl);
  const make=(to:string,hash?:string,code?:string)=>{
   z.string().email().parse(to);let action_url=portalUrl;
   if(e.email_action_type==='reauthentication'){if(!code)throw Error('Missing verification code');}

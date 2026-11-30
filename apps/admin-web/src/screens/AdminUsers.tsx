@@ -20,6 +20,7 @@ export function AdminUsers() {
   const [admins, setAdmins] = useState<Admin[]>([]);
   const [creating, setCreating] = useState(false);
   const [err, setErr] = useState('');
+  const [notice,setNotice]=useState('');
   const [loading, setLoading] = useState(true);
 
   async function load() {
@@ -38,6 +39,7 @@ export function AdminUsers() {
     void load();
   }, []);
 
+  async function resendInvite(id:string){setErr('');setNotice('');try{await api(`/api/admin/admins/${id}/invite`,{method:'POST'});setNotice('A new password setup invitation has been queued. Earlier setup links no longer work.');}catch(e){setErr(e instanceof Error?e.message:'Could not resend invitation');}}
   async function changeRole(id: string, role: AdminRole) {
     await api(`/api/admin/admins/${id}/role`, { method: 'PATCH', body: { role } });
     void load();
@@ -89,9 +91,9 @@ export function AdminUsers() {
       align: 'right',
       cell: (a) =>
         a.status === 'active' ? (
-          <Button variant="danger" size="sm" onClick={() => changeStatus(a.id, 'suspended')}>
+          <div className="flex justify-end gap-2">{!a.mfa_enabled&&!a.last_login_at&&<Button variant="ghost" size="sm" onClick={()=>void resendInvite(a.id)}>Resend invite</Button>}<Button variant="danger" size="sm" onClick={() => changeStatus(a.id, 'suspended')}>
             Suspend
-          </Button>
+          </Button></div>
         ) : (
           <Button variant="ghost" size="sm" onClick={() => changeStatus(a.id, 'active')}>
             Activate
@@ -117,6 +119,7 @@ export function AdminUsers() {
         </div>
       )}
 
+      {notice&&<p role="status" className="mb-3">{notice}</p>}
       <DataTable
         caption="Admin users, their roles and status"
         columns={columns}
@@ -178,7 +181,7 @@ function CreateAdmin({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
           options={ADMIN_ROLES.map((r) => ({ value: r, label: r }))}
         />
       </Field>
-      <p className="text-2xs text-content-faint">A temporary password is emailed (console adapter in dev). They enroll TOTP on first login.</p>
+      <p className="text-2xs text-content-faint">They receive a one-use link to create a password, then set up MFA on first sign-in.</p>
     </Drawer>
   );
 }

@@ -68,7 +68,7 @@ describe('member invitation credentials', () => {
     const res = await reissue();
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({user_id:userId,email:'member@example.test',invite_sent:true});
-    expect(f.sendInvite).toHaveBeenCalledWith('member@example.test');
+    expect(f.sendInvite).toHaveBeenCalledWith('member@example.test',{redirectTo:'https://app.ruostack.io/create-password'});
     expect(f.link).not.toHaveBeenCalled();
     expect((await app.inject('/api/brand/members')).json().members[0].pending).toBe(true);
   });

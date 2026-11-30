@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import {useAuth} from '../lib/auth.js';
+import { useEffect,useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase.js';
 import { signupBrand, ApiError } from '../lib/api.js';
@@ -59,13 +60,7 @@ export function Signup() {
     setBusy(true);
     try {
       await signupBrand({ full_name: fullName, brand_name: brandName, email, password, ref });
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) {
-        // Email confirmation likely required (per Supabase project config).
-        setConfirmMsg('Account created. Check your email to confirm, then sign in.');
-      } else {
-        navigate('/app/account');
-      }
+      setConfirmMsg('Account created. Check your email to confirm your address, then sign in with the password you chose or an email sign-in link.');
     } catch (e2) {
       setErr(e2 instanceof ApiError ? e2.message : 'Signup failed');
     } finally {
@@ -98,33 +93,15 @@ export function Signup() {
 }
 
 export function Login() {
-  const navigate = useNavigate();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setErr('');
-    setBusy(true);
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    setBusy(false);
-    if (error) setErr(error.message);
-    else navigate('/app/account');
-  }
-
-  return (
-    <AuthShell title="Sign in" footer={<>New here? <Link className="text-accent" to="/signup">Create an account</Link></>}>
-      <Err msg={err} />
-      <form onSubmit={submit} className="space-y-3">
-        <Input type="email" placeholder="Email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-        <Input type="password" placeholder="Password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-        <Button className="w-full" loading={busy}>Sign in</Button>
-        <div className="text-center"><Link className="text-xs text-content-muted transition-colors duration-fast hover:text-accent" to="/forgot">Forgot password?</Link></div>
-      </form>
-    </AuthShell>
-  );
+  const navigate=useNavigate();const {session,loading,linkError,passwordSetupRequired}=useAuth();
+  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false),[sent,setSent]=useState(false);
+  useEffect(()=>{if(!loading&&session&&!linkError)navigate(passwordSetupRequired?'/create-password':'/app/account',{replace:true});},[loading,session,linkError,passwordSetupRequired,navigate]);
+  async function submit(e:React.FormEvent){e.preventDefault();setErr('');setBusy(true);try{const {error}=await supabase.auth.signInWithPassword({email,password});if(error)setErr(error.message);else navigate('/app/account');}catch{setErr('Could not sign in. Please try again.');}finally{setBusy(false);}}
+  async function magicLink(){setErr('');setSent(false);if(!email||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){setErr('Enter your email address first.');return;}setBusy(true);try{const {error}=await supabase.auth.signInWithOtp({email,options:{shouldCreateUser:false,emailRedirectTo:`${window.location.origin}/login`}});if(error?.status===429)setErr('Please wait a minute before requesting another link.');else if(error&&error.status&&error.status>=500)setErr('Could not send the sign-in link. Please try again.');else setSent(true);}catch{setErr('Could not send the sign-in link. Please try again.');}finally{setBusy(false);}}
+  return <AuthShell title="Sign in" footer={<>New here? <Link className="text-accent" to="/signup">Create an account</Link></>}>
+    <Err msg={err||linkError}/>{sent&&<p role="status" className="mb-4 text-sm">If an account exists for {email}, a one-use sign-in link is on its way. Check your email.</p>}
+    <form onSubmit={submit} className="space-y-3"><Input type="email" placeholder="Email" aria-label="Email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} required/><Input type="password" placeholder="Password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required/><Button className="w-full" loading={busy}>Sign in</Button><Button type="button" variant="ghost" className="w-full" disabled={busy} onClick={()=>void magicLink()}>Email me a sign-in link</Button><div className="text-center"><Link className="text-xs text-content-muted" to="/forgot">Forgot password?</Link></div></form>
+  </AuthShell>;
 }
 
 export function Forgot() {
@@ -157,29 +134,11 @@ export function Forgot() {
   );
 }
 
-export function Reset() {
-  const navigate = useNavigate();
-  const [password, setPassword] = useState('');
-  const [err, setErr] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setErr('');
-    setBusy(true);
-    const { error } = await supabase.auth.updateUser({ password });
-    setBusy(false);
-    if (error) setErr(error.message);
-    else navigate('/app/account');
-  }
-
-  return (
-    <AuthShell title="Choose a new password" footer={<Link className="text-accent" to="/login">Back to sign in</Link>}>
-      <Err msg={err} />
-      <form onSubmit={submit} className="space-y-3">
-        <Input type="password" placeholder="New password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} />
-        <Button className="w-full" loading={busy}>Update password</Button>
-      </form>
-    </AuthShell>
-  );
+export function Reset({create=false}:{create?:boolean}) {
+ const navigate=useNavigate();const {session,loading,linkError,completePasswordSetup}=useAuth();
+ const [password,setPassword]=useState(''),[confirm,setConfirm]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false);
+ async function submit(e:React.FormEvent){e.preventDefault();setErr('');if(password!==confirm){setErr('Passwords must match.');return;}if(!session||loading||linkError)return;setBusy(true);try{const {error}=await supabase.auth.updateUser({password});if(error)setErr(error.message);else{completePasswordSetup();navigate('/app/account',{replace:true});}}catch{setErr('Could not save your password. Please try again.');}finally{setBusy(false);}}
+ return <AuthShell title={create?'Create your password':'Choose a new password'} footer={<Link className="text-accent" to="/login">Back to sign in</Link>}>
+ {loading?<p>Checking your secure link…</p>:!session||linkError?<><Err msg={linkError||'Open a valid invitation or password reset link from your email.'}/><Link className="text-accent" to="/forgot">Request a new password link</Link></>:<><Err msg={err}/><form onSubmit={submit} className="space-y-3"><Input aria-label="New password" type="password" placeholder="New password (8+ characters)" autoComplete="new-password" value={password} onChange={e=>setPassword(e.target.value)} required minLength={8}/><Input aria-label="Confirm password" type="password" placeholder="Confirm password" autoComplete="new-password" value={confirm} onChange={e=>setConfirm(e.target.value)} required/><Button className="w-full" loading={busy}>{create?'Create password':'Update password'}</Button></form></>}
+ </AuthShell>;
 }

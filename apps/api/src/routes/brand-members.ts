@@ -104,7 +104,7 @@ export async function brandMemberRoutes(app: FastifyInstance): Promise<void> {
     const userId = created.data.user.id;
     let inviteLink: string;
     try {
-      const link = await supabaseAdmin.auth.admin.generateLink({ type: 'invite', email: body.email });
+      const link = await supabaseAdmin.auth.admin.generateLink({ type: 'invite', email: body.email,options:{redirectTo:`${loadConfig().BRAND_PORTAL_URL}/create-password`} });
       if (link.error || link.data.user?.id !== userId || !link.data.properties?.action_link) {
         throw new Error('Could not create the invitation');
       }
@@ -167,7 +167,7 @@ export async function brandMemberRoutes(app: FastifyInstance): Promise<void> {
     // Checking "pending" and then returning a fresh credential is inherently
     // racy with confirmation/sign-in at the Auth service. Never return one:
     // the provider delivers only to the invitee, even if that state changes.
-    const sent = await supabaseAdmin.auth.admin.inviteUserByEmail(email);
+    const sent = await supabaseAdmin.auth.admin.inviteUserByEmail(email,{redirectTo:`${loadConfig().BRAND_PORTAL_URL}/create-password`});
     if (sent.error || sent.data.user?.id !== userId) {
       throw BadRequest('invite_email_failed', 'Could not send the invitation email. Check Auth email delivery or ask the member to use password reset.');
     }

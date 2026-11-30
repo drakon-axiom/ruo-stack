@@ -1,3 +1,5 @@
+import {queueEmail} from '../services/email-notifications/delivery.ts';
+import {loadConfig} from '../config.ts';
 import { catalogLotCoas } from '../services/catalog-coas.ts';
 import {applyLotAvailability} from '../services/lot-inventory.ts';
 import type { FastifyInstance } from 'fastify';
@@ -39,15 +41,11 @@ export async function brandRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/brand/signup', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const body = BrandSignupSchema.parse(req.body);
 
-    // 1. Create the Supabase auth.users row (service role). We auto-confirm the
-    //    email at creation: signup is a controlled server-side flow and no
-    //    transactional SMTP is configured, so requiring an (undeliverable)
-    //    confirmation email would dead-end the user. Once SMTP is wired, switch
-    //    to email_confirm:false + Supabase's confirmation flow.
+    // Email ownership is confirmed before password or magic-link sign-in.
     const created = await supabaseAdmin.auth.admin.createUser({
       email: body.email,
       password: body.password,
-      email_confirm: true,
+      email_confirm: false,
       user_metadata: { full_name: body.full_name },
     });
     if (created.error || !created.data.user) {
@@ -58,6 +56,9 @@ export async function brandRoutes(app: FastifyInstance): Promise<void> {
 
     // 2. Atomically create the brand-side records, or roll back + delete the user.
     try {
+      const cfg=loadConfig();
+      const confirmation=await supabaseAdmin.auth.admin.generateLink({type:'signup',email:body.email,password:body.password,options:{redirectTo:`${cfg.BRAND_PORTAL_URL}/login`}});
+      if(confirmation.error||confirmation.data.user?.id!==userId||!confirmation.data.properties?.action_link)throw BadRequest('confirmation_failed','Could not prepare your confirmation email. Please try again.');
       const brand = await prisma.$transaction(async (tx) => {
         const b = await tx.brand.create({
           data: {
@@ -80,10 +81,11 @@ export async function brandRoutes(app: FastifyInstance): Promise<void> {
           after: { brand_name: b.brandName, referred_by: b.referredBy },
           ip: req.ip,
         });
+        await queueEmail(tx,{key:`signup-confirmation:${userId}`,type:'auth_confirmation',to:body.email,recipientGuard:{brandId:b.id,userId,role:'owner'},values:{name:body.full_name,account:body.brand_name,details:'Confirm your email using the link below, then sign in with the password you chose or request a sign-in link.',action_url:confirmation.data.properties.action_link},expiresAt:new Date(Date.now()+Math.min(1800,cfg.AUTH_EMAIL_TOKEN_TTL_SECONDS)*1000)});
         return b;
       });
 
-      return reply.code(201).send({ brand_id: brand.id, user_id: userId, referral_code: brand.referralCode });
+      return reply.code(201).send({ brand_id: brand.id, user_id: userId, referral_code: brand.referralCode, email_confirmation_required:true });
     } catch (err) {
       // Compensating action: remove the orphaned auth user so signup is all-or-nothing.
       await supabaseAdmin.auth.admin.deleteUser(userId).catch(() => undefined);
