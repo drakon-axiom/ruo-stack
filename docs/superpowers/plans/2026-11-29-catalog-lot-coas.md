@@ -12,4 +12,4 @@ No schema changes or real inventory edits. Preserve catalog pricing. Exclude exp
 
 - [x] API: Add failing DB projection tests for 200/300 split, grouped lots/reservations, eligibility/privacy and exception holds. Implement batched certificate projection and shared DTO; attach to catalog response. Verify tests.
 - [x] UI: Add failing Research Peptides rendering tests for multiple reports, exact links, lot quantities and empty state. Add expandable component without changing price edits. Verify tests/typechecks/build.
-- [ ] Review full change, fix findings, commit/deploy/push under standing authorization. Verify production assets, auth and health. Document no real COAs/lots created.
+- [x] Review full change, fix findings, commit/deploy/push under standing authorization. Verify production assets, auth and health. Document no real COAs/lots created.

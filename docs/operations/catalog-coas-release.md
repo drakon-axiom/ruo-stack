@@ -7,3 +7,5 @@ Only released, unexpired lots with positive on-hand minus reserved quantities qu
 Decision: quantities require enabled tracking because untracked sales do not maintain lot balances. Consequently, received but untracked lots remain absent until reconciliation and activation. Existing legacy references must be imported, reviewed/published and linked to real reconciled lots before they appear here.
 
 Validation: 528 offline tests, 12 focused database tests, workspace typechecks and production build passed. Independent review's two important findings (inline viewing and separate-origin links) were fixed with failing-then-passing regressions. Deferred minor: add a same-report-number/different-revision fixture; implementation already groups by revision UUID.
+
+Production deployment completed 2026-11-29 at application commit `99d56a3`. Guarded deploy confirmed no pending migrations, rebuilt API/SPAs, and reloaded PM2. Live health, exact HTML/entry asset hashes, authentication boundaries, and PDF view/download not-found/no-store responses passed. No real PDF or inventory was created for validation; the positive PDF behavior is covered by isolated tests.
