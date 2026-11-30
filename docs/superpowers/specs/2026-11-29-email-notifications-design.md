@@ -1,6 +1,6 @@
 # Account notifications and editable email templates
 
-Status: proposed implementation scope following user authorization for signup email/admin alerts, recipient ops@ruostack.io, backend-user coverage, and saved editable templates with reset-to-original.
+Status: proposed implementation scope following user authorization for signup email/admin alerts, recipient ops@ruostack.com, backend-user coverage, and saved editable templates with reset-to-original.
 
 ## Intent
 
@@ -14,9 +14,9 @@ Use a durable application notification/outbox service plus an admin inbox. Retai
 
 | Event | Email destination | Admin inbox |
 | --- | --- | --- |
-| New customer/brand signup | ops@ruostack.io; separate welcome to customer | Yes |
-| Backend admin created/invited | ops@ruostack.io; separate invitation to invitee | Yes |
-| Backend admin completes first MFA enrollment | ops@ruostack.io | Yes |
+| New customer/brand signup | ops@ruostack.com; separate welcome to customer | Yes |
+| Backend admin created/invited | ops@ruostack.com; separate invitation to invitee | Yes |
+| Backend admin completes first MFA enrollment | ops@ruostack.com | Yes |
 | Customer staff invitation | Invitee; owner confirmation | Account activity |
 | Password recovery, email verification/change | Affected user via existing Auth controls | No secret links in inbox |
 | Account suspension/reactivation, role changes | Affected account/user; operational alert where appropriate | Yes, restricted by role |
@@ -24,7 +24,7 @@ Use a durable application notification/outbox service plus an admin inbox. Retai
 | Wallet deposit/manual adjustment | Account owner | Financial activity |
 | Order blocked/action required, shipped/cancelled | Brand account owner | Operational exceptions |
 | Claim opened, resolved | Owner and responsible operations recipient | Claims activity |
-| Store delivery/connection failure, shipment traceability exception | ops@ruostack.io; affected owner when actionable | Yes |
+| Store delivery/connection failure, shipment traceability exception | ops@ruostack.com; affected owner when actionable | Yes |
 
 Reuse existing payment/store receipts where those systems already deliver the same customer message. Do not send duplicate shopper emails from RUOStack. Routine catalog edits, background polling, and successful token refreshes are not email events. Each supported event gets its own named template; recipient routing is not editable through template placeholders.
 
@@ -51,10 +51,12 @@ Reference: https://supabase.com/docs/guides/auth/auth-hooks/send-email-hook
 1. All event types have an explicit owner, template, destination and duplicate-suppression key.
 2. Test signup rollback, duplicate events, concurrent workers, retry recovery, unavailable provider, template escaping/validation/reset, RBAC, and existing invitation/MFA/password-recovery flows.
 3. Deploy additive storage and application changes with real sending disabled until sender configuration is verified.
-4. Validate a synthetic alert to ops@ruostack.io and inspect delivery result; do not bulk-send historical events.
+4. Validate a synthetic alert to ops@ruostack.com and inspect delivery result; do not bulk-send historical events.
 5. Enable future operational/account mail and verify signup alerts and inbox entry end to end.
 
-External setup still needed: choice of delivery service; securely configured sending credentials; verified From address/domain; Supabase Auth delivery configuration/access for provider-owned mail. Never request API keys or mailbox passwords in chat.
+Chosen delivery service: Resend. Operational recipient: ops@ruostack.com. Sending domain: ruostack.com.
+
+External setup still needed: securely configured sending credentials; verified From address/domain; Supabase Auth delivery configuration/access for provider-owned mail. Never request API keys or mailbox passwords in chat.
 
 ## Builder-check resolutions
 
