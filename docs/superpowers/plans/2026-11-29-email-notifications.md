@@ -15,4 +15,4 @@ Crash between event commit and delivery; duplicate provider acceptance; unsafe t
 - [x] Event wiring: account signup/admin onboard/invitations, access, billing/wallet, orders/claims, operational failures; route recipients correctly; preserve legacy externally owned receipts and auth flows; test each event classifier.
 - [x] Admin UI/API: inbox/read count, template editor/preview/save/reset, delivery history/retry/config status; role gates; tests.
 - [x] Auth delivery bridge: validate signed Supabase hook; map protected action tokens to editable auth templates; test invalid signatures and expiry; configure externally if project access permits.
-- [ ] Verify all suites/builds; independent review and fixes; backup/migrate/deploy/push; test to ops only, no historical mail; record externally gated configuration explicitly.
+- [x] Verify all suites/builds; independent review and fixes; backup/migrate/deploy/push; test to ops only, no historical mail; record externally gated configuration explicitly.

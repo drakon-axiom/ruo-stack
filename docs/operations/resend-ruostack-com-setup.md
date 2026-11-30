@@ -10,7 +10,11 @@ Suggested From identity: RUOStack <ops@ruostack.com>.
 5. Resend → API Keys: create RUOStack Production, Sending access, restricted to ruostack.com. Save the key securely; do not paste it in chat or commit it.
 6. In the server's private /apps/prod/ruo-stack/.env, set RESEND_API_KEY to the new secret and EMAIL_FROM="RUOStack <ops@ruostack.com>". Do not create VITE_ variables for either secret. Do not publish the key in source control. Application restart and a controlled delivery test are required after configuration.
 
-Notification recipient configuration will be added with the notification implementation; merely setting EMAIL_FROM does not route signup alerts. Signup alerts, inbox, and editable-template functionality remain planned, not deployed. Supabase Auth invitation/recovery delivery is separate and also needs integration; setting the application's Resend key alone does not configure it.
+Activated 2026-11-29. `EMAIL_NOTIFICATIONS_ENABLED=true`, `OPS_NOTIFICATION_EMAIL=ops@ruostack.com`, and `EMAIL_FROM="RUOStack <ops@ruostack.com>"` are configured privately. The signed Supabase Send Email Hook is enabled at `https://backend.ruostack.io/api/hooks/auth-email`; all seven supported security-notification flags are enabled. `AUTH_EMAIL_TOKEN_TTL_SECONDS=3600` matches the verified provider setting. Update it if Supabase OTP lifetime changes.
+
+Use Admin → Notifications & Email for the inbox, per-type template editing/preview/save/Restore original, and delivery history/retries. Templates and delivery administration require super-admin access; inbox events follow existing resource permissions. “Accepted” records provider acceptance, not confirmed inbox delivery. Historical signup records are inbox-only.
+
+Resend handles outgoing mail. Hostinger continues receiving mail for ops@ruostack.com. See [release verification](email-notifications-release.md) for validation, recovery and design decisions.
 
 References:
 - https://resend.com/docs/add-a-domain
