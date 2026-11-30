@@ -22,6 +22,14 @@ describe.skipIf(process.env.RUN_DB_TESTS!=='1')('durable email',()=>{
  await deliverEmail(db,{async send(){throw Error('secret provider error');}},d.id);const failed=await db.emailDelivery.findUniqueOrThrow({where:{id:d.id}});expect(failed.status).toBe('pending');expect(failed.lastError).not.toContain('secret');
  await db.emailDelivery.update({where:{id:d.id},data:{expiresAt:new Date(0)}});let sent=false;await deliverEmail(db,{async send(){sent=true;}},d.id);expect(sent).toBe(false);expect((await db.emailDelivery.findUniqueOrThrow({where:{id:d.id}})).status).toBe('expired');
  });
+ it('suppresses queued sensitive email after recipient membership is revoked',async()=>{
+ const b=await db.brand.create({data:{brandName:'Revoked',referralCode:randomUUID()}});const userId=randomUUID();
+ await db.brandMember.create({data:{brandId:b.id,userId,role:'owner'}});
+ const d=await queueEmail(db,{key:randomUUID(),type:'wallet_deposit',to:'owner@test.local',values:{},recipientGuard:{brandId:b.id,userId,role:'owner'}});
+ await db.brandMember.update({where:{brandId_userId:{brandId:b.id,userId}},data:{status:'suspended'}});
+ let sent=false;await deliverEmail(db,{async send(){sent=true;}},d.id);expect(sent).toBe(false);
+ expect((await db.emailDelivery.findUniqueOrThrow({where:{id:d.id}})).status).toBe('cancelled');await db.brand.delete({where:{id:b.id}});
+ });
  it('saves with version checking and restores the exact built-in template',async()=>{
  await db.emailTemplateOverride.deleteMany({where:{type:'customer_welcome'}});
  const r=await saveTemplate(db,'customer_welcome','Custom','Hello {{name}}',0,'test');expect(r.version).toBe(1);

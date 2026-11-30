@@ -1,3 +1,4 @@
+import {loadConfig} from '../config.ts';
 import {queueEmail} from '../services/email-notifications/delivery.ts';
 import type { Prisma } from '@ruostack/db';
 import type { FastifyInstance } from 'fastify';
@@ -127,7 +128,7 @@ export async function brandMemberRoutes(app: FastifyInstance): Promise<void> {
           after: { email: body.email, role: body.role, brand_id: brandId },
           ip: req.ip,
         });
-        await queueEmail(tx,{key:`staff-invite:${userId}`,type:'customer_staff_invitation',to:body.email,values:{name:body.full_name,account:'RUOStack',details:`Role: ${body.role}`,action_url:inviteLink},expiresAt:new Date(Date.now()+30*60000)});
+        await queueEmail(tx,{key:`staff-invite:${userId}`,type:'customer_staff_invitation',recipientGuard:{brandId,userId},to:body.email,values:{name:body.full_name,account:'RUOStack',details:`Role: ${body.role}`,action_url:inviteLink},expiresAt:new Date(Date.now()+Math.min(1800,loadConfig().AUTH_EMAIL_TOKEN_TTL_SECONDS)*1000)});
       });
     } catch {
       // Only the identity this request successfully created belongs to us.

@@ -113,6 +113,7 @@ export const EnvSchema = z.object({
   OPS_NOTIFICATION_EMAIL: z.string().email().default('ops@ruostack.com'),
   BRAND_PORTAL_URL: z.string().url().default('https://app.ruostack.io'),
   ADMIN_PORTAL_URL: z.string().url().default('https://backend.ruostack.io'),
+  AUTH_EMAIL_TOKEN_TTL_SECONDS: z.coerce.number().int().min(30).max(86400).default(3600),
   AUTH_EMAIL_HOOK_SECRET: z.string().optional(),
 
   // Publicly reachable base URL of this API (no trailing slash), used to build

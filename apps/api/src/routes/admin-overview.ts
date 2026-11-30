@@ -48,7 +48,7 @@ export async function adminOverviewRoutes(app: FastifyInstance): Promise<void> {
       prisma.brand.count(),
       prisma.catalogProduct.count({ where: { isPublished: true } }),
       prisma.webhookEvent.groupBy({ by: ['status'], _count: true }),
-      prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 8 }),
+      prisma.auditLog.findMany({ where: { NOT: { action: { startsWith: 'notify.' } } }, orderBy: { createdAt: 'desc' }, take: 8 }),
     ]);
 
     const toMap = (rows: { _count: number }[], field: string): Record<string, number> => {

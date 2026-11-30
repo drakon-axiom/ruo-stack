@@ -19,6 +19,7 @@ export type TemplateValues=Partial<Record<typeof TEMPLATE_VARIABLES[number],stri
 export function validateEmailTemplate(type:string,subject:string,body:string){
  const def=EMAIL_TEMPLATES[type];if(!def)throw new Error('Unknown email type');
  if(!subject.trim()||subject.length>200||/[\r\n]/.test(subject)||!body.trim()||body.length>20000)throw new Error('Subject/body length or format is invalid');
+ if(/{{\s*(details|code|action_url)\s*}}/.test(subject))throw new Error('Sensitive placeholders are allowed only in the body');
  for(const field of [subject,body]){
   const rest=field.replace(/{{\s*([a-z_]+)\s*}}/g,(_,key:string)=>{if(!TEMPLATE_VARIABLES.includes(key as typeof TEMPLATE_VARIABLES[number]))throw new Error(`Unknown placeholder: ${key}`);return '';});
   if(rest.includes('{{')||rest.includes('}}'))throw new Error('Invalid placeholder');

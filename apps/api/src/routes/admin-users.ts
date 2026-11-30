@@ -147,6 +147,7 @@ export async function adminUsersRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/admin/audit-log', { preHandler: requireAdmin('audit_log', 'view') }, async (req) => {
     const q = AuditQuerySchema.parse(req.query);
     const where = {
+      NOT: { action: { startsWith: 'notify.' } },
       ...(q.actor_type ? { actorType: q.actor_type } : {}),
       ...(q.actor_id ? { actorId: q.actor_id } : {}),
       ...(q.action ? { action: q.action } : {}),

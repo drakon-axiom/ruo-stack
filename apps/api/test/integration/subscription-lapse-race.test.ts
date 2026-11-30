@@ -23,7 +23,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')('subscription expiry races', (
     const sub=await db.subscriptionState.findUniqueOrThrow({where:{brandId}});
     expect(sub.status).toBe('active'); expect(sub.plan).toBe('volume'); expect(sub.currentPeriodEnd).toEqual(future);
     expect((await db.brand.findUniqueOrThrow({where:{id:brandId}})).subscriptionStatus).toBe('pro');
-    expect(await db.auditLog.count({where:{targetId:brandId}})).toBe(0);
+    expect(await db.auditLog.count({where:{targetId:brandId,action:'subscription.status_changed'}})).toBe(0);
   });
   it('two sweeps expire a candidate and audit it only once', async () => {
     let arrived=0; let release!:()=>void; const barrier=new Promise<void>(r=>{release=r;});
@@ -32,7 +32,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')('subscription expiry races', (
     }}}}) as unknown as PrismaClient;
     const results=await Promise.all([sweepLapsedSubscriptions(racing),sweepLapsedSubscriptions(racing)]);
     expect(results.reduce((n,r)=>n+r.suspended,0)).toBe(1);
-    expect(await db.auditLog.count({where:{targetId:brandId}})).toBe(1);
+    expect(await db.auditLog.count({where:{targetId:brandId,action:'subscription.status_changed'}})).toBe(1);
     expect((await db.brand.findUniqueOrThrow({where:{id:brandId}})).subscriptionStatus).toBe('none');
   });
   it('rolls back state and brand mirror when the expiry audit fails', async () => {

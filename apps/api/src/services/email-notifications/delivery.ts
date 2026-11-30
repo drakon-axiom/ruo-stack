@@ -7,16 +7,18 @@ import {encryptSecret,decryptSecret} from '../../crypto.ts';
 import {Conflict} from '../../errors.ts';
 import {writeAudit} from '../../audit.ts';
 import {EMAIL_TEMPLATES,renderEmailTemplate,validateEmailTemplate,type TemplateValues} from './templates.ts';
+export interface RecipientGuard {brandId:string;userId:string;role?:string}
+export interface RecipientAuth {auth:{admin:{getUserById(id:string):Promise<{data:{user:{email?:string}|null};error?:unknown}>}}}
 type QueueDb=Pick<Prisma.TransactionClient,'emailTemplateOverride'|'emailDelivery'>;
 const cipherKey=()=>createHash('sha256').update('ruostack-email-v1\0').update(loadConfig().STORE_CREDS_KEY).digest('base64');
-export async function queueEmail(db:QueueDb,input:{key:string;type:string;to:string;values:TemplateValues;expiresAt?:Date}){
+export async function queueEmail(db:QueueDb,input:{key:string;type:string;to:string;values:TemplateValues;expiresAt?:Date;recipientGuard?:RecipientGuard}){
  const to=z.string().email().parse(input.to).toLowerCase();
  const override=await db.emailTemplateOverride.findUnique({where:{type:input.type}});
  const rendered=renderEmailTemplate(input.type,input.values,override??undefined);
- const payloadCipher=encryptSecret(JSON.stringify({...rendered,to,from:loadConfig().EMAIL_FROM}),cipherKey());
+ const payloadCipher=encryptSecret(JSON.stringify({...rendered,to,from:loadConfig().EMAIL_FROM,recipientGuard:input.recipientGuard}),cipherKey());
  return db.emailDelivery.upsert({where:{key:input.key},create:{key:input.key,type:input.type,recipient:to,payloadCipher,expiresAt:input.expiresAt??new Date(Date.now()+22*3600000)},update:{}});
 }
-export async function deliverEmail(db:PrismaClient,sender:EmailAdapter,id:string){
+export async function deliverEmail(db:PrismaClient,sender:EmailAdapter,id:string,auth?:RecipientAuth){
  const now=new Date();
  const current=await db.emailDelivery.findUniqueOrThrow({where:{id}});
  if(!['pending','sending'].includes(current.status))return;
@@ -26,7 +28,13 @@ export async function deliverEmail(db:PrismaClient,sender:EmailAdapter,id:string
  const claimed=await db.emailDelivery.updateMany({where:{id,expiresAt:{gt:now},nextAttemptAt:{lte:now},OR:[{status:'pending'},{status:'sending',leaseUntil:{lt:now}}]},data:{status:'sending',leaseUntil:new Date(Date.now()+60000),attempts:{increment:1},firstAttemptAt:current.firstAttemptAt??now}});
  if(!claimed.count)return;
  try{
-  const message=JSON.parse(decryptSecret(current.payloadCipher,cipherKey())) as EmailMessage;
+  const {recipientGuard,...message}=JSON.parse(decryptSecret(current.payloadCipher,cipherKey())) as EmailMessage & {recipientGuard?:RecipientGuard};
+  if(recipientGuard){
+   const member=await db.brandMember.findUnique({where:{brandId_userId:{brandId:recipientGuard.brandId,userId:recipientGuard.userId}}});
+   let authorized=member?.status==='active'&&(!recipientGuard.role||member.role===recipientGuard.role);
+   if(authorized){if(!auth)throw Error('Recipient verification unavailable');const u=await auth.auth.admin.getUserById(recipientGuard.userId);if(u.error)throw Error('Recipient verification failed');authorized=u.data.user?.email?.toLowerCase()===message.to;}
+   if(!authorized){await db.emailDelivery.update({where:{id},data:{status:'cancelled',payloadCipher:'',leaseUntil:null,lastError:'Recipient access or email changed'}});return;}
+  }
   await sender.send({...message,idempotencyKey:id});
   await db.emailDelivery.update({where:{id},data:{status:'accepted',sentAt:new Date(),leaseUntil:null,lastError:null,payloadCipher:''}});
  }catch{

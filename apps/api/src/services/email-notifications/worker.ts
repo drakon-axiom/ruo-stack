@@ -14,7 +14,7 @@ export function startEmailNotificationWorker(log:(message:string)=>void){
     await db.notificationEvent.update({where:{id:e.id},data:{attempts:{increment:1},status:e.attempts>=7?'failed':'pending',nextAttemptAt:new Date(Date.now()+Math.min(3600000,30000*2**e.attempts)),lastError:'Could not resolve notification recipients; review account and event'}});
    }}
    const deliveries=await db.emailDelivery.findMany({where:{status:{in:['pending','sending']},nextAttemptAt:{lte:new Date()}},orderBy:[{expiresAt:'asc'},{createdAt:'asc'}],take:25});
-   for(const d of deliveries){await ownership.assertOwned();await deliverEmail(db,c.email,d.id);await new Promise(resolve=>setTimeout(resolve,600));}
+   for(const d of deliveries){await ownership.assertOwned();await deliverEmail(db,c.email,d.id,c.supabaseAdmin);await new Promise(resolve=>setTimeout(resolve,600));}
   });}catch(e){if(!isWorkerBusy(e))log('Email notification worker failed; queued records retained');}
  },30000);
 }

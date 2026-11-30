@@ -83,7 +83,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')('claim financial atomicity', (
     await expect(resolveClaim(broken, c.id, { resolution: 'credited', reason: 'credit', amountCents: 700 }, adminId)).rejects.toThrow('audit unavailable');
     expect(await getBalance(db, brandId)).toBe(0);
     expect((await db.claim.findUniqueOrThrow({ where: { id: c.id } })).status).not.toBe('resolved');
-    expect(await db.auditLog.count({ where: { targetId: c.id } })).toBe(0);
+    expect(await db.auditLog.count({ where: { targetId: c.id, action: { in: ['claim.resolved','notify.claim_resolved'] } } })).toBe(0);
   });
   it.each(['denied', 'reshipped'] as const)('refuses %s for a legacy open claim with a committed credit', async resolution => {
     const c = await claim();
@@ -92,7 +92,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')('claim financial atomicity', (
     expect((await db.claim.findUniqueOrThrow({ where: { id: c.id } })).status).toBe('open');
     expect(await getBalance(db, brandId)).toBe(700);
     expect(await db.order.count({ where: { brandId, status: 'ready_for_fulfillment' } })).toBe(0);
-    expect(await db.auditLog.count({ where: { targetId: c.id } })).toBe(0);
+    expect(await db.auditLog.count({ where: { targetId: c.id, action: { in: ['claim.resolved','notify.claim_resolved'] } } })).toBe(0);
   });
   it('rejects a historically reopened reship without creating another order', async () => {
     const c = await claim();

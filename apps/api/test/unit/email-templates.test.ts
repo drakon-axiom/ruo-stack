@@ -13,3 +13,5 @@ it('rejects unknown placeholders, header injection and removal of required auth 
 it('provides separate defaults for all requested message categories',()=>{
  for(const id of ['customer_signup_ops','admin_created_ops','admin_onboarded_ops','admin_invitation','payment_failed','membership_expired','wallet_deposit','order_shipped','claim_resolved','auth_recovery'])expect(EMAIL_TEMPLATES[id]).toBeTruthy();
 });
+
+it('keeps credentials and action tokens out of email subjects',()=>{for(const key of ['details','code','action_url'])expect(()=>validateEmailTemplate('admin_invitation',`Invite {{${key}}}`,'{{details}} {{action_url}}')).toThrow();});

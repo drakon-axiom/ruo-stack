@@ -14,7 +14,7 @@ export async function authEmailHookRoutes(app:FastifyInstance){
   let payload:unknown;try{payload=verifyAuthEmail(String(req.body),headers,cfg.AUTH_EMAIL_HOOK_SECRET);}catch{throw Unauthorized('Invalid email hook signature');}
   let messages;try{messages=authEmailMessages(payload,cfg.SUPABASE_URL,cfg.BRAND_PORTAL_URL);}catch{throw BadRequest('invalid_auth_email','Unsupported or incomplete auth email request');}
   const key=createHash('sha256').update(headers['webhook-id']!).digest('hex');
-  const expiresAt=new Date(Number(headers['webhook-timestamp'])*1000+10*60000);
+  const expiresAt=new Date(Number(headers['webhook-timestamp'])*1000+Math.min(600,cfg.AUTH_EMAIL_TOKEN_TTL_SECONDS)*1000);
   await getClients().prisma.$transaction(async tx=>{for(const [index,m] of messages.entries())await queueEmail(tx,{key:`auth:${key}:${index}`,type:m.type,to:m.to,values:m.values,expiresAt});});
   return {};
  });
