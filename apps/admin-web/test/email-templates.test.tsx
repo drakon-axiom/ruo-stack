@@ -4,7 +4,7 @@ import {EmailTemplates} from '../src/screens/notifications/EmailTemplates.js';
 const f=vi.hoisted(()=>({api:vi.fn()}));vi.mock('../src/lib/api.js',()=>({api:f.api}));
 afterEach(()=>{cleanup();vi.resetAllMocks();});
 it('edits, previews and restores a named template while passing its version',async()=>{
- const data={variables:['name'],templates:[{type:'customer_welcome',label:'Welcome',subject:'Original',body:'Hello {{name}}',version:0,custom:false}]};
+ const data={variables:['name'],templates:[{type:'customer_welcome',audience:'customer',recipients:'Customer account owner.',label:'Welcome',subject:'Original',body:'Hello {{name}}',version:0,custom:false}]};
  f.api.mockImplementation(async(path:string)=>path.endsWith('/preview')?{subject:'Preview',text:'Hello sample'}:path==='/api/admin/email/templates'?data:{});
  render(<EmailTemplates/>);await screen.findByDisplayValue('Original');
  fireEvent.change(screen.getByLabelText('Subject'),{target:{value:'Updated'}});fireEvent.click(screen.getByRole('button',{name:'Preview'}));expect(await screen.findByText('Hello sample')).toBeTruthy();

@@ -1,4 +1,5 @@
-export interface TemplateDefinition {label:string;subject:string;body:string;sensitive:boolean;required:string[]}
+export type TemplateAudience='customer'|'admin'|'both';
+export interface TemplateDefinition {audience:TemplateAudience;recipients:string;label:string;subject:string;body:string;sensitive:boolean;required:string[]}
 const definitions: Record<string,[string,string?]> = {
  customer_signup_ops:['New customer signup'],customer_welcome:['Welcome to RUOStack'],
  admin_created_ops:['New backend admin account'],admin_onboarded_ops:['Backend admin onboarding completed'],admin_invitation:['Your RUOStack admin invitation','action_url'],
@@ -13,7 +14,19 @@ const definitions: Record<string,[string,string?]> = {
  auth_password_changed:['Your password changed'],auth_email_changed:['Your email address changed'],auth_phone_changed:['Your phone number changed'],auth_identity_linked:['A sign-in method was linked'],auth_identity_unlinked:['A sign-in method was removed'],auth_mfa_enrolled:['An MFA factor was enrolled'],auth_mfa_removed:['An MFA factor was removed'],
  auth_recovery:['Reset your RUOStack password','action_url'],auth_confirmation:['Confirm your RUOStack email','action_url'],auth_email_change:['Confirm your email change','action_url'],auth_invitation:['Your RUOStack invitation','action_url'],auth_magic_link:['Sign in to RUOStack','action_url'],auth_reauthentication:['Your RUOStack verification code','code'],
 };
-export const EMAIL_TEMPLATES:Record<string,TemplateDefinition>=Object.fromEntries(Object.entries(definitions).map(([id,[label,required]])=>[id,{label,subject:`RUOStack — ${label}`,body:`Hello {{name}},\n\n${label}.\n\nAccount: {{account}}\n{{details}}\n\n${required==='code'?'Verification code: {{code}}':'{{action_url}}'}\n\nRUOStack`,sensitive:id.startsWith('auth_')||id.endsWith('_invitation'),required:required?[required]:[]} ]));
+const sharedTemplates=new Set(['customer_access_removed','customer_access_restored','order_action_required','claim_opened','claim_resolved','store_delivery_failed','store_connection_failed','shipment_traceability_exception']);
+function audienceFor(id:string):{audience:TemplateAudience;recipients:string}{
+ if(id.endsWith('_ops'))return {audience:'admin',recipients:'Operations team.'};
+ if(id==='admin_invitation')return {audience:'admin',recipients:'Invited backend administrator.'};
+ if(id.startsWith('admin_'))return {audience:'admin',recipients:'Affected backend administrator and operations team.'};
+ if(['customer_access_removed','customer_access_restored'].includes(id))return {audience:'both',recipients:'Affected customer or team member and account owner. Operations also receives account-wide access changes.'};
+ if(sharedTemplates.has(id))return {audience:'both',recipients:'Operations team and the customer account owner, when an affected account is identifiable.'};
+ if(id==='customer_staff_invitation')return {audience:'customer',recipients:'Invited customer team member.'};
+ if(id==='customer_role_changed')return {audience:'customer',recipients:'Affected customer team member and account owner.'};
+ if(id.startsWith('auth_'))return {audience:'customer',recipients:'Customer account holder (customer portal authentication).'};
+ return {audience:'customer',recipients:'Customer account owner.'};
+}
+export const EMAIL_TEMPLATES:Record<string,TemplateDefinition>=Object.fromEntries(Object.entries(definitions).map(([id,[label,required]])=>[id,{...audienceFor(id),label,subject:`RUOStack — ${label}`,body:`Hello {{name}},\n\n${label}.\n\nAccount: {{account}}\n{{details}}\n\n${required==='code'?'Verification code: {{code}}':'{{action_url}}'}\n\nRUOStack`,sensitive:id.startsWith('auth_')||id.endsWith('_invitation'),required:required?[required]:[]} ]));
 export const TEMPLATE_VARIABLES=['name','account','email','role','details','action_url','code'] as const;
 export type TemplateValues=Partial<Record<typeof TEMPLATE_VARIABLES[number],string>>;
 export function validateEmailTemplate(type:string,subject:string,body:string){
