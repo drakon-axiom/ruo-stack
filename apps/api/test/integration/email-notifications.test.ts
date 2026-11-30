@@ -1,10 +1,11 @@
 import {randomUUID} from 'node:crypto';
-import {afterAll,describe,expect,it} from 'vitest';
+import {afterAll,beforeAll,describe,expect,it} from 'vitest';
 import {getPrisma} from '@ruostack/db';
 import {writeAudit} from '../../src/audit.ts';
 import {queueEmail,deliverEmail,saveTemplate,resetTemplate} from '../../src/services/email-notifications/delivery.ts';
 const db=getPrisma();
 describe.skipIf(process.env.RUN_DB_TESTS!=='1')('durable email',()=>{
+ beforeAll(()=>db.emailTemplateOverride.deleteMany({where:{type:'customer_welcome'}}));
  afterAll(()=>db.$disconnect());
  it('rolls back audit notification with failed business transaction',async()=>{
  const target=randomUUID();await expect(db.$transaction(async tx=>{await writeAudit(tx,{actorType:'system',actorId:null,action:'brand.signup',targetType:'brand',targetId:target});throw Error('rollback');})).rejects.toThrow();
@@ -39,3 +40,10 @@ describe.skipIf(process.env.RUN_DB_TESTS!=='1')('durable email',()=>{
  });
 });
 describe.skipIf(process.env.RUN_DB_TESTS!=='1')('legacy admin invitation cutoff',()=>{it('does not send an old plaintext-password invitation',async()=>{const d=await queueEmail(db,{key:randomUUID(),type:'admin_invitation',to:'old@test.local',values:{details:'Temporary password: old-secret',action_url:'https://backend.test/login'}});let sent=false;await deliverEmail(db,{async send(){sent=true;}},d.id);expect(sent).toBe(false);expect((await db.emailDelivery.findUniqueOrThrow({where:{id:d.id}})).payloadCipher).toBe('');});});
+describe.skipIf(process.env.RUN_DB_TESTS!=='1')('HTML template persistence',()=>{it('persists sanitized HTML, protects versions, and restores the original plain rendering',async()=>{
+ const type='customer_welcome';await db.emailTemplateOverride.deleteMany({where:{type}});
+ const row=await saveTemplate(db,type,'HTML welcome','Legacy body',0,'test','<p onclick="bad()">Welcome {{name}}</p><a href="{{action_url}}">Open</a>');
+ expect(row.htmlBody).toContain('<p>Welcome {{name}}</p>');expect(row.htmlBody).not.toContain('onclick');expect(row.body).toContain('Welcome {{name}}');
+ await expect(saveTemplate(db,type,'stale','Legacy body',0,'test','<p>Stale</p>')).rejects.toThrow();
+ await resetTemplate(db,type,1,'test');expect((await db.emailTemplateOverride.findUniqueOrThrow({where:{type}})).htmlBody).toBeNull();
+});});

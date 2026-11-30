@@ -7,12 +7,12 @@ import {requireAdmin} from '../middleware/guards.ts';
 import {BadRequest,NotFound,Conflict} from '../errors.ts';
 import {loadConfig} from '../config.ts';
 import {writeAudit} from '../audit.ts';
-import {EMAIL_TEMPLATES,SAMPLE_VALUES,TEMPLATE_VARIABLES,renderEmailTemplate,validateEmailTemplate} from '../services/email-notifications/templates.ts';
+import {EMAIL_TEMPLATES,SAMPLE_VALUES,TEMPLATE_VARIABLES,renderEmailTemplate,validateEmailTemplate,plainTemplateHtml} from '../services/email-notifications/templates.ts';
 import {saveTemplate,resetTemplate} from '../services/email-notifications/delivery.ts';
 import {EVENT_RULES,eventLabel} from '../services/email-notifications/events.ts';
 export async function adminEmailNotificationRoutes(app:FastifyInstance){
  const {prisma}=getClients();const cfg=loadConfig();
- const params=z.object({type:z.string()});const edit=z.object({subject:z.string(),body:z.string(),version:z.number().int().min(0)});
+ const params=z.object({type:z.string()});const edit=z.object({subject:z.string(),body:z.string(),htmlBody:z.string().max(100000).nullable().optional(),version:z.number().int().min(0)});
  const typeOf=(raw:unknown)=>{const {type}=params.parse(raw);if(!EMAIL_TEMPLATES[type])throw NotFound();return type;};
  app.get('/api/admin/notifications',{preHandler:requireAdmin('overview')},async req=>{
   const q=z.object({offset:z.coerce.number().int().min(0).default(0)}).parse(req.query);const admin=req.admin!;
@@ -33,10 +33,10 @@ export async function adminEmailNotificationRoutes(app:FastifyInstance){
   await prisma.$transaction(async tx=>{const result=await tx.notificationEvent.updateMany({where:{id,status:'failed',createdAt:{gt:new Date(Date.now()-22*3600000)}},data:{status:'pending',attempts:0,nextAttemptAt:new Date(),lastError:null}});if(!result.count)throw Conflict('not_retryable','Only failed events from the last 22 hours can be retried');await writeAudit(tx,{actorType:'admin',actorId:req.admin!.adminUserId,action:'email.event_retried',targetType:'notification_event',targetId:id});});return {ok:true};
  });
  app.get('/api/admin/email/templates',{preHandler:requireAdmin('admin_users')},async()=>{
-  const overrides=await prisma.emailTemplateOverride.findMany();return {variables:TEMPLATE_VARIABLES,templates:Object.entries(EMAIL_TEMPLATES).map(([type,def])=>{const o=overrides.find(o=>o.type===type);return {type,...def,subject:o?.subject??def.subject,body:o?.body??def.body,custom:!!o&&(o.subject!==def.subject||o.body!==def.body),version:o?.version??0,updatedAt:o?.updatedAt??null};})};
+  const overrides=await prisma.emailTemplateOverride.findMany();return {variables:TEMPLATE_VARIABLES,templates:Object.entries(EMAIL_TEMPLATES).map(([type,def])=>{const o=overrides.find(o=>o.type===type);return {type,...def,subject:o?.subject??def.subject,body:o?.body??def.body,htmlBody:o?.htmlBody??plainTemplateHtml(o?.body??def.body),custom:!!o&&(o.subject!==def.subject||o.body!==def.body||o.htmlBody!=null),version:o?.version??0,updatedAt:o?.updatedAt??null};})};
  });
  app.post('/api/admin/email/templates/:type/preview',{preHandler:requireAdmin('admin_users')},async req=>{const type=typeOf(req.params);const body=edit.omit({version:true}).parse(req.body);try{return renderEmailTemplate(type,SAMPLE_VALUES,body);}catch(e){throw BadRequest('invalid_template',e instanceof Error?e.message:'Invalid template');}});
- app.post('/api/admin/email/templates/:type/save',{preHandler:requireAdmin('admin_users','write')},async req=>{const type=typeOf(req.params);const b=edit.parse(req.body);try{validateEmailTemplate(type,b.subject,b.body);}catch(e){throw BadRequest('invalid_template',e instanceof Error?e.message:'Invalid template');}return saveTemplate(prisma,type,b.subject,b.body,b.version,req.admin!.adminUserId);});
+ app.post('/api/admin/email/templates/:type/save',{preHandler:requireAdmin('admin_users','write')},async req=>{const type=typeOf(req.params);const b=edit.parse(req.body);try{validateEmailTemplate(type,b.subject,b.body,b.htmlBody);}catch(e){throw BadRequest('invalid_template',e instanceof Error?e.message:'Invalid template');}return saveTemplate(prisma,type,b.subject,b.body,b.version,req.admin!.adminUserId,b.htmlBody??null);});
  app.post('/api/admin/email/templates/:type/reset',{preHandler:requireAdmin('admin_users','write')},async req=>{const type=typeOf(req.params);return resetTemplate(prisma,type,z.object({version:z.number().int().min(0)}).parse(req.body).version,req.admin!.adminUserId);});
  app.get('/api/admin/email/status',{preHandler:requireAdmin('admin_users')},async()=>({sender:cfg.EMAIL_FROM,operationsRecipient:cfg.OPS_NOTIFICATION_EMAIL,providerConfigured:!!cfg.RESEND_API_KEY,sendingEnabled:cfg.EMAIL_NOTIFICATIONS_ENABLED,authHookConfigured:!!cfg.AUTH_EMAIL_HOOK_SECRET,authHookNotice:'Requires Supabase Send Email Hook activation and verification; a local secret alone does not activate it.'}));
  app.get('/api/admin/email/deliveries',{preHandler:requireAdmin('admin_users')},async req=>{const {offset}=z.object({offset:z.coerce.number().int().min(0).default(0)}).parse(req.query);return {total:await prisma.emailDelivery.count(),rows:await prisma.emailDelivery.findMany({orderBy:[{createdAt:'desc'},{id:'desc'}],skip:offset,take:50,select:{id:true,type:true,recipient:true,status:true,attempts:true,createdAt:true,expiresAt:true,sentAt:true,lastError:true}})};});

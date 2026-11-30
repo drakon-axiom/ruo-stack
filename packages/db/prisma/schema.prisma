@@ -1151,6 +1151,7 @@ model EmailTemplateOverride {
  type String @id
  subject String
  body String
+ htmlBody String? @map("html_body")
  version Int @default(1)
  updatedAt DateTime @updatedAt @map("updated_at")
  updatedBy String @map("updated_by")

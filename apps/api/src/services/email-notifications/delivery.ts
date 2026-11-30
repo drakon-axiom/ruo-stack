@@ -1,3 +1,4 @@
+import {sanitizeEmailHtml,htmlToPlainText} from './html.ts';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import type {Prisma,PrismaClient} from '@ruostack/db';
@@ -52,12 +53,15 @@ export async function deliverEmail(db:PrismaClient,sender:EmailAdapter,id:string
   await db.emailDelivery.update({where:{id},data:{status:attempts>=8?'failed':'pending',leaseUntil:null,nextAttemptAt:new Date(Date.now()+Math.min(3600000,30000*2**attempts)),lastError:'Email provider request failed; check provider logs using the delivery ID'}});
  }
 }
-export async function saveTemplate(db:PrismaClient,type:string,subject:string,body:string,version:number,actor:string){
- validateEmailTemplate(type,subject,body);
+export async function saveTemplate(db:PrismaClient,type:string,subject:string,body:string,version:number,actor:string,htmlBody:string|null=null){
+ validateEmailTemplate(type,subject,body,htmlBody);
+ const cleanHtml=htmlBody==null?null:sanitizeEmailHtml(htmlBody);
+ const storedBody=cleanHtml==null?body:htmlToPlainText(cleanHtml);
+ validateEmailTemplate(type,subject,storedBody,cleanHtml);
  return db.$transaction(async tx=>{
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`email-template:${type}`},0))::text`;
   const old=await tx.emailTemplateOverride.findUnique({where:{type}});if((old?.version??0)!==version)throw Conflict('stale_template','Template changed; reload before saving');
-  const row=await tx.emailTemplateOverride.upsert({where:{type},create:{type,subject,body,updatedBy:actor},update:{subject,body,updatedBy:actor,version:{increment:1}}});
+  const row=await tx.emailTemplateOverride.upsert({where:{type},create:{type,subject,body:storedBody,htmlBody:cleanHtml,updatedBy:actor},update:{subject,body:storedBody,htmlBody:cleanHtml,updatedBy:actor,version:{increment:1}}});
   await writeAudit(tx,{actorType:'admin',actorId:actor,action:'email.template_saved',targetType:'email_template',targetId:type,after:{version:row.version}});return row;
  });
 }
@@ -66,6 +70,6 @@ export async function resetTemplate(db:PrismaClient,type:string,version:number,a
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`email-template:${type}`},0))::text`;
   const old=await tx.emailTemplateOverride.findUnique({where:{type}});if((old?.version??0)!==version)throw Conflict('stale_template','Template changed; reload before resetting');
   const def=EMAIL_TEMPLATES[type];if(!def)throw Error('Unknown template');
-  await tx.emailTemplateOverride.upsert({where:{type},create:{type,subject:def.subject,body:def.body,version:1,updatedBy:actor},update:{subject:def.subject,body:def.body,version:{increment:1},updatedBy:actor}});await writeAudit(tx,{actorType:'admin',actorId:actor,action:'email.template_reset',targetType:'email_template',targetId:type});return {ok:true};
+  await tx.emailTemplateOverride.upsert({where:{type},create:{type,subject:def.subject,body:def.body,version:1,updatedBy:actor},update:{subject:def.subject,body:def.body,htmlBody:null,version:{increment:1},updatedBy:actor}});await writeAudit(tx,{actorType:'admin',actorId:actor,action:'email.template_reset',targetType:'email_template',targetId:type});return {ok:true};
  });
 }
