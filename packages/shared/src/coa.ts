@@ -27,3 +27,13 @@ export interface CoaRevisionDto {
  lab:string;reportNumber:string;testDate:string;status:string;createdAt:string;
  sha256:string|null;withdrawalReason:string|null;
 }
+
+/** Public certificate coverage of currently available shared inventory. */
+export interface CatalogLotCoa {
+  publicId: string;
+  reportNumber: string;
+  lab: string;
+  testDate: string;
+  availableUnits: number;
+  lots: { lotCode: string; availableUnits: number }[];
+}

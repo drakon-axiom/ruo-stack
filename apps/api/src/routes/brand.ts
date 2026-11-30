@@ -1,3 +1,4 @@
+import { catalogLotCoas } from '../services/catalog-coas.ts';
 import {applyLotAvailability} from '../services/lot-inventory.ts';
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
@@ -269,10 +270,13 @@ export async function brandRoutes(app: FastifyInstance): Promise<void> {
       prisma.brandProductPrice.findMany({ where: { brandId }, select: { productId: true, retailCents: true } }),
     ]);
     const retailMap = new Map(brandPrices.map((b) => [b.productId, b.retailCents]));
+    const availableProducts = await applyLotAvailability(prisma, products);
+    const lotCoas = await catalogLotCoas(prisma, availableProducts);
 
     return {
       plan,
-      products: (await applyLotAvailability(prisma,products)).map((p) => ({
+      products: availableProducts.map((p) => ({
+        lotCoas: lotCoas.get(p.id) ?? [],
         id: p.id,
         canonicalSku: p.canonicalSku,
         name: p.name,

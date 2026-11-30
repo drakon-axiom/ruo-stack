@@ -1,6 +1,7 @@
+import { CatalogLotCoas } from './coas/CatalogLotCoas.js';
 import { useEffect, useState } from 'react';
 import { DataTable, EmptyState, PageHeader, StatusPill, type Column } from '@ruostack/ui';
-import { PLAN_KEYS, planLabel, type PlanKey } from '@ruostack/shared';
+import { PLAN_KEYS, planLabel, type CatalogLotCoa, type PlanKey } from '@ruostack/shared';
 import { api } from '../lib/api.js';
 
 interface Product {
@@ -13,6 +14,7 @@ interface Product {
   suggested_retail_cents: number;
   retail_cents: number;
   retail_is_custom: boolean;
+  lotCoas?: CatalogLotCoa[];
 }
 
 const dollars = (c: number) => `$${(c / 100).toFixed(2)}`;
@@ -91,6 +93,7 @@ export function Catalog() {
       cell: (p) => margin(p.wholesale_cents, Math.round(parseFloat(draft[p.id] || '0') * 100)),
     },
     { key: 'status', header: 'Status', cell: (p) => <StatusPill value={p.status} /> },
+    { key: 'coas', header: 'Certificates', cell: (p) => <CatalogLotCoas reports={p.lotCoas ?? []} /> },
   ];
 
   return (
