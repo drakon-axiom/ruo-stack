@@ -1146,3 +1146,53 @@ model OrderTraceabilityItem {
  @@index([productId])
  @@map("order_traceability_item")
 }
+
+model EmailTemplateOverride {
+ type String @id
+ subject String
+ body String
+ version Int @default(1)
+ updatedAt DateTime @updatedAt @map("updated_at")
+ updatedBy String @map("updated_by")
+ @@map("email_template_override")
+}
+model NotificationEvent {
+ id String @id @default(uuid()) @db.Uuid
+ auditId String @unique @map("audit_id") @db.Uuid
+ action String
+ targetType String? @map("target_type")
+ targetId String? @map("target_id")
+ createdAt DateTime @default(now()) @map("created_at")
+ status String @default("pending")
+ attempts Int @default(0)
+ nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
+ lastError String? @map("last_error")
+ @@index([status,nextAttemptAt])
+ @@index([createdAt,id])
+ @@map("notification_event")
+}
+model AdminNotificationRead {
+ eventId String @map("event_id") @db.Uuid
+ adminId String @map("admin_id") @db.Uuid
+ readAt DateTime @default(now()) @map("read_at")
+ @@id([eventId,adminId])
+ @@map("admin_notification_read")
+}
+model EmailDelivery {
+ id String @id @default(uuid()) @db.Uuid
+ key String @unique
+ type String
+ recipient String
+ payloadCipher String @map("payload_cipher")
+ createdAt DateTime @default(now()) @map("created_at")
+ expiresAt DateTime @map("expires_at")
+ firstAttemptAt DateTime? @map("first_attempt_at")
+ nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
+ leaseUntil DateTime? @map("lease_until")
+ status String @default("pending")
+ attempts Int @default(0)
+ lastError String? @map("last_error")
+ sentAt DateTime? @map("sent_at")
+ @@index([status,nextAttemptAt])
+ @@map("email_delivery")
+}

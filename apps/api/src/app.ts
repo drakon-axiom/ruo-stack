@@ -1,3 +1,5 @@
+import {authEmailHookRoutes} from './routes/auth-email-hook.ts';
+import {adminEmailNotificationRoutes} from './routes/admin-email-notifications.ts';
 import {adminCoaJobRoutes} from './routes/admin-coa-jobs.ts';
 import { brandCoaRoutes } from './routes/brand-coas.ts';
 import { publicCoaRoutes } from './routes/public-coas.ts';
@@ -105,6 +107,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   await app.register(shippingRatesRoutes);
   await app.register(adminAuthRoutes);
   await app.register(adminCatalogRoutes);
+  await app.register(authEmailHookRoutes);
+  await app.register(adminEmailNotificationRoutes);
   await app.register(adminCoaRoutes);
   await app.register(adminCoaJobRoutes);
   await app.register(adminLotRoutes);

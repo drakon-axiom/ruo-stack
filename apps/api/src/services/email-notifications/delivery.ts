@@ -1,0 +1,53 @@
+import {createHash} from 'node:crypto';
+import {z} from 'zod';
+import type {Prisma,PrismaClient} from '@ruostack/db';
+import type {EmailAdapter,EmailMessage} from '@ruostack/shared';
+import {loadConfig} from '../../config.ts';
+import {encryptSecret,decryptSecret} from '../../crypto.ts';
+import {Conflict} from '../../errors.ts';
+import {writeAudit} from '../../audit.ts';
+import {EMAIL_TEMPLATES,renderEmailTemplate,validateEmailTemplate,type TemplateValues} from './templates.ts';
+type QueueDb=Pick<Prisma.TransactionClient,'emailTemplateOverride'|'emailDelivery'>;
+const cipherKey=()=>createHash('sha256').update('ruostack-email-v1\0').update(loadConfig().STORE_CREDS_KEY).digest('base64');
+export async function queueEmail(db:QueueDb,input:{key:string;type:string;to:string;values:TemplateValues;expiresAt?:Date}){
+ const to=z.string().email().parse(input.to).toLowerCase();
+ const override=await db.emailTemplateOverride.findUnique({where:{type:input.type}});
+ const rendered=renderEmailTemplate(input.type,input.values,override??undefined);
+ const payloadCipher=encryptSecret(JSON.stringify({...rendered,to,from:loadConfig().EMAIL_FROM}),cipherKey());
+ return db.emailDelivery.upsert({where:{key:input.key},create:{key:input.key,type:input.type,recipient:to,payloadCipher,expiresAt:input.expiresAt??new Date(Date.now()+22*3600000)},update:{}});
+}
+export async function deliverEmail(db:PrismaClient,sender:EmailAdapter,id:string){
+ const now=new Date();
+ const current=await db.emailDelivery.findUniqueOrThrow({where:{id}});
+ if(!['pending','sending'].includes(current.status))return;
+ if(current.expiresAt<=now||(current.firstAttemptAt&&now.getTime()-current.firstAttemptAt.getTime()>22*3600000)){
+  await db.emailDelivery.updateMany({where:{id,status:{in:['pending','sending']}},data:{status:'expired',payloadCipher:'',leaseUntil:null,lastError:'Delivery window expired; no automatic resend'}});return;
+ }
+ const claimed=await db.emailDelivery.updateMany({where:{id,expiresAt:{gt:now},nextAttemptAt:{lte:now},OR:[{status:'pending'},{status:'sending',leaseUntil:{lt:now}}]},data:{status:'sending',leaseUntil:new Date(Date.now()+60000),attempts:{increment:1},firstAttemptAt:current.firstAttemptAt??now}});
+ if(!claimed.count)return;
+ try{
+  const message=JSON.parse(decryptSecret(current.payloadCipher,cipherKey())) as EmailMessage;
+  await sender.send({...message,idempotencyKey:id});
+  await db.emailDelivery.update({where:{id},data:{status:'accepted',sentAt:new Date(),leaseUntil:null,lastError:null,payloadCipher:''}});
+ }catch{
+  const attempts=current.attempts+1;
+  await db.emailDelivery.update({where:{id},data:{status:attempts>=8?'failed':'pending',leaseUntil:null,nextAttemptAt:new Date(Date.now()+Math.min(3600000,30000*2**attempts)),lastError:'Email provider request failed; check provider logs using the delivery ID'}});
+ }
+}
+export async function saveTemplate(db:PrismaClient,type:string,subject:string,body:string,version:number,actor:string){
+ validateEmailTemplate(type,subject,body);
+ return db.$transaction(async tx=>{
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`email-template:${type}`},0))::text`;
+  const old=await tx.emailTemplateOverride.findUnique({where:{type}});if((old?.version??0)!==version)throw Conflict('stale_template','Template changed; reload before saving');
+  const row=await tx.emailTemplateOverride.upsert({where:{type},create:{type,subject,body,updatedBy:actor},update:{subject,body,updatedBy:actor,version:{increment:1}}});
+  await writeAudit(tx,{actorType:'admin',actorId:actor,action:'email.template_saved',targetType:'email_template',targetId:type,after:{version:row.version}});return row;
+ });
+}
+export async function resetTemplate(db:PrismaClient,type:string,version:number,actor:string){
+ return db.$transaction(async tx=>{
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`email-template:${type}`},0))::text`;
+  const old=await tx.emailTemplateOverride.findUnique({where:{type}});if((old?.version??0)!==version)throw Conflict('stale_template','Template changed; reload before resetting');
+  const def=EMAIL_TEMPLATES[type];if(!def)throw Error('Unknown template');
+  await tx.emailTemplateOverride.upsert({where:{type},create:{type,subject:def.subject,body:def.body,version:1,updatedBy:actor},update:{subject:def.subject,body:def.body,version:{increment:1},updatedBy:actor}});await writeAudit(tx,{actorType:'admin',actorId:actor,action:'email.template_reset',targetType:'email_template',targetId:type});return {ok:true};
+ });
+}

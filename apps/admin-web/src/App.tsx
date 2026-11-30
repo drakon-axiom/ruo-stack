@@ -8,6 +8,7 @@ import { EmptyState, PageHeader } from '@ruostack/ui';
 // Login stays in the entry chunk -- it is the first thing an unauthenticated
 // operator renders. Every screen below is its own chunk; see the equivalent
 // comment in apps/brand-web/src/App.tsx for the reasoning.
+const Notifications = lazy(() => import('./screens/Notifications.js').then(m=>({default:m.Notifications})));
 const AdminUsers = lazy(() => import('./screens/AdminUsers.js').then((m) => ({ default: m.AdminUsers })));
 const Announcements = lazy(() => import('./screens/Announcements.js').then((m) => ({ default: m.Announcements })));
 const AuditLog = lazy(() => import('./screens/AuditLog.js').then((m) => ({ default: m.AuditLog })));
@@ -55,6 +56,7 @@ export function App() {
       <Route path="/catalog" element={<Protected><Catalog /></Protected>} />
       <Route path="/catalog/import" element={<Protected><CatalogImport /></Protected>} />
       <Route path="/admins" element={<Protected><AdminUsers /></Protected>} />
+      <Route path="/notifications" element={<Protected><Notifications /></Protected>} />
       <Route path="/audit" element={<Protected><AuditLog /></Protected>} />
       <Route path="/overview" element={<Protected><Overview /></Protected>} />
       <Route path="/reporting" element={<Protected><Reporting /></Protected>} />

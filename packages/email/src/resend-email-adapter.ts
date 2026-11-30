@@ -40,9 +40,11 @@ export class ResendEmailAdapter implements EmailAdapter {
       headers: {
         Authorization: `Bearer ${this.apiKey}`,
         'Content-Type': 'application/json',
+        ...(message.idempotencyKey ? { 'Idempotency-Key': message.idempotencyKey } : {}),
       },
+      signal: AbortSignal.timeout(15_000),
       body: JSON.stringify({
-        from: this.from,
+        from: message.from ?? this.from,
         to: [message.to],
         subject: message.subject,
         text: message.text,

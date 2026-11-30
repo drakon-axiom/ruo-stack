@@ -1,3 +1,5 @@
+import {queueEmail} from '../services/email-notifications/delivery.ts';
+import {loadConfig} from '../config.ts';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -20,7 +22,7 @@ import { hashPassword, randomToken } from '../crypto.ts';
  * (role_grants / admin_users surfaces); an `operations` admin gets 403.
  */
 export async function adminUsersRoutes(app: FastifyInstance): Promise<void> {
-  const { prisma, email } = getClients();
+  const { prisma } = getClients();
 
   function publicAdmin(a: {
     id: string;
@@ -77,31 +79,11 @@ export async function adminUsersRoutes(app: FastifyInstance): Promise<void> {
         after: { email: a.email, role: a.role },
         ip: req.ip,
       });
+      await queueEmail(tx,{key:`admin-invite:${a.id}`,type:'admin_invitation',to:a.email,values:{name:a.fullName,account:'RUOStack Admin',role:a.role,details:`Role: ${a.role}\nTemporary password: ${initialPassword}\nEnroll MFA on first login.`,action_url:`${loadConfig().ADMIN_PORTAL_URL}/login`}});
       return a;
     });
 
-    // The admin row is already committed, so a send failure must not 500 the
-    // request — a retry would just hit `email_taken`. Report delivery status
-    // instead, so the operator knows to convey the temp password another way.
-    let emailSent = true;
-    try {
-      await email.send({
-        to: body.email,
-        subject: 'Your RUOStack admin account',
-        text: [
-          `An admin account has been created for you (role: ${body.role}).`,
-          '',
-          `Temporary password: ${initialPassword}`,
-          '',
-          'Log in and you will be required to set up TOTP MFA on first login.',
-        ].join('\n'),
-      });
-    } catch (err) {
-      emailSent = false;
-      req.log.error({ err, adminUserId: created.id }, 'admin invite email failed to send');
-    }
-
-    return reply.code(201).send({ ...publicAdmin(created), email_sent: emailSent });
+    return reply.code(201).send({ ...publicAdmin(created), email_queued: true });
   });
 
   // Grant/revoke role — super_admin only (role_grants surface).

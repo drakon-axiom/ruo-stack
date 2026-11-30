@@ -1,0 +1,41 @@
+export interface TemplateDefinition {label:string;subject:string;body:string;sensitive:boolean;required:string[]}
+const definitions: Record<string,[string,string?]> = {
+ customer_signup_ops:['New customer signup'],customer_welcome:['Welcome to RUOStack'],
+ admin_created_ops:['New backend admin account'],admin_onboarded_ops:['Backend admin onboarding completed'],admin_invitation:['Your RUOStack admin invitation','action_url'],
+ customer_staff_invitation:['Your RUOStack team invitation','action_url'],customer_staff_invited_owner:['A team member was invited'],
+ admin_role_changed:['Your backend role changed'],admin_suspended:['Your backend access was suspended'],admin_reactivated:['Your backend access was restored'],
+ customer_role_changed:['Your account role changed'],customer_access_removed:['Your account access was removed'],customer_access_restored:['Your account access was restored'],
+ payment_failed:['Membership payment needs attention'],membership_expired:['Your membership has expired'],membership_recovered:['Your membership payment recovered'],
+ wallet_deposit:['Wallet deposit recorded'],wallet_adjusted:['Wallet adjustment recorded'],
+ order_action_required:['An order needs attention'],order_shipped:['Your order has shipped'],order_cancelled:['Your order was cancelled'],
+ claim_opened:['A claim was opened'],claim_resolved:['Your claim was resolved'],
+ store_delivery_failed:['Store synchronization needs attention'],store_connection_failed:['Store connection needs attention'],shipment_traceability_exception:['Shipment lot evidence needs attention'],
+ auth_password_changed:['Your password changed'],auth_email_changed:['Your email address changed'],auth_phone_changed:['Your phone number changed'],auth_identity_linked:['A sign-in method was linked'],auth_identity_unlinked:['A sign-in method was removed'],auth_mfa_enrolled:['An MFA factor was enrolled'],auth_mfa_removed:['An MFA factor was removed'],
+ auth_recovery:['Reset your RUOStack password','action_url'],auth_confirmation:['Confirm your RUOStack email','action_url'],auth_email_change:['Confirm your email change','action_url'],auth_invitation:['Your RUOStack invitation','action_url'],auth_magic_link:['Sign in to RUOStack','action_url'],auth_reauthentication:['Your RUOStack verification code','code'],
+};
+export const EMAIL_TEMPLATES:Record<string,TemplateDefinition>=Object.fromEntries(Object.entries(definitions).map(([id,[label,required]])=>[id,{label,subject:`RUOStack — ${label}`,body:`Hello {{name}},\n\n${label}.\n\nAccount: {{account}}\n{{details}}\n\n${required==='code'?'Verification code: {{code}}':'{{action_url}}'}\n\nRUOStack`,sensitive:id.startsWith('auth_')||id.endsWith('_invitation'),required:id==='admin_invitation'?['action_url','details']:required?[required]:[]} ]));
+export const TEMPLATE_VARIABLES=['name','account','email','role','details','action_url','code'] as const;
+export type TemplateValues=Partial<Record<typeof TEMPLATE_VARIABLES[number],string>>;
+export function validateEmailTemplate(type:string,subject:string,body:string){
+ const def=EMAIL_TEMPLATES[type];if(!def)throw new Error('Unknown email type');
+ if(!subject.trim()||subject.length>200||/[\r\n]/.test(subject)||!body.trim()||body.length>20000)throw new Error('Subject/body length or format is invalid');
+ for(const field of [subject,body]){
+  const rest=field.replace(/{{\s*([a-z_]+)\s*}}/g,(_,key:string)=>{if(!TEMPLATE_VARIABLES.includes(key as typeof TEMPLATE_VARIABLES[number]))throw new Error(`Unknown placeholder: ${key}`);return '';});
+  if(rest.includes('{{')||rest.includes('}}'))throw new Error('Invalid placeholder');
+ }
+ for(const required of def.required)if(!new RegExp(`{{\\s*${required}\\s*}}`).test(body))throw new Error(`Required placeholder: ${required}`);
+}
+const escape=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+export function renderEmailTemplate(type:string,values:TemplateValues,override?:{subject:string;body:string}){
+ const def=EMAIL_TEMPLATES[type];if(!def)throw new Error('Unknown email type');const template=override??def;validateEmailTemplate(type,template.subject,template.body);
+ const replace=(s:string)=>s.replace(/{{\s*([a-z_]+)\s*}}/g,(_,key:string)=>values[key as keyof TemplateValues]??'');
+ const subject=replace(template.subject).replace(/[\r\n]+/g,' ').slice(0,200);const text=replace(template.body);
+ const htmlBody=template.body.split(/({{\s*[a-z_]+\s*}})/g).map(part=>{
+  const match=/^{{\s*([a-z_]+)\s*}}$/.exec(part);if(!match)return escape(part);
+  const key=match[1] as keyof TemplateValues;const value=values[key]??'';
+  if(key==='action_url'&&value){const url=new URL(value);if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw Error('Unsafe action URL');return `<a href="${escape(url.toString())}">${escape(value)}</a>`;}
+  return escape(value);
+ }).join('');
+ return {subject,text,html:`<div style="font-family:Arial,sans-serif;line-height:1.5;white-space:pre-wrap">${htmlBody}</div>`};
+}
+export const SAMPLE_VALUES:TemplateValues={name:'Sample user',account:'Sample account',email:'sample@example.test',role:'owner',details:'This is a preview. No real account information or credentials are included.',action_url:'https://example.test/action',code:'123456'};

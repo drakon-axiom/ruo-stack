@@ -108,7 +108,12 @@ export const EnvSchema = z.object({
   // RESEND_API_KEY is unset the API falls back to the console adapter — fine in
   // dev, loudly warned about in production (see clients.ts).
   RESEND_API_KEY: z.string().optional(),
-  EMAIL_FROM: z.string().default('RUOStack <no-reply@ruostack.io>'),
+  EMAIL_FROM: z.string().default('RUOStack <ops@ruostack.com>'),
+  EMAIL_NOTIFICATIONS_ENABLED: z.enum(['true','false']).default('false').transform(v=>v==='true'),
+  OPS_NOTIFICATION_EMAIL: z.string().email().default('ops@ruostack.com'),
+  BRAND_PORTAL_URL: z.string().url().default('https://app.ruostack.io'),
+  ADMIN_PORTAL_URL: z.string().url().default('https://backend.ruostack.io'),
+  AUTH_EMAIL_HOOK_SECRET: z.string().optional(),
 
   // Publicly reachable base URL of this API (no trailing slash), used to build
   // webhook delivery URLs registered on external services (WooCommerce, etc.).

@@ -1,3 +1,4 @@
+import {writeAudit} from '../audit.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import jwt from 'jsonwebtoken';
 import type { AdminUser, Prisma, PrismaClient } from '@ruostack/db';
@@ -176,6 +177,7 @@ export async function adminAuthRoutes(app: FastifyInstance): Promise<void> {
         mfaEnrollmentExpiresAt: null,
         lastLoginAt: new Date(),
       } });
+      await writeAudit(tx,{actorType:'admin',actorId:admin.id,action:'admin.onboarded',targetType:'admin_user',targetId:admin.id});
       return issueSession(req, admin.id, admin.role, tx);
     });
     return reply.send(tokens);

@@ -1,3 +1,4 @@
+import {queueEmail} from '../services/email-notifications/delivery.ts';
 import type { Prisma } from '@ruostack/db';
 import type { FastifyInstance } from 'fastify';
 import { AUDIT_ACTIONS, BRAND_MEMBER_ROLES, EmailSchema, wouldOrphanBrand } from '@ruostack/shared';
@@ -123,9 +124,10 @@ export async function brandMemberRoutes(app: FastifyInstance): Promise<void> {
           action: AUDIT_ACTIONS.brandMemberInvited,
           targetType: 'brand_member',
           targetId: userId,
-          after: { email: body.email, role: body.role },
+          after: { email: body.email, role: body.role, brand_id: brandId },
           ip: req.ip,
         });
+        await queueEmail(tx,{key:`staff-invite:${userId}`,type:'customer_staff_invitation',to:body.email,values:{name:body.full_name,account:'RUOStack',details:`Role: ${body.role}`,action_url:inviteLink},expiresAt:new Date(Date.now()+30*60000)});
       });
     } catch {
       // Only the identity this request successfully created belongs to us.
@@ -195,7 +197,7 @@ export async function brandMemberRoutes(app: FastifyInstance): Promise<void> {
         targetType: 'brand_member',
         targetId: userId,
         before: { role: member.role },
-        after: { role },
+        after: { role, brand_id: brandId },
         ip: req.ip,
       });
       return m;
@@ -230,7 +232,7 @@ export async function brandMemberRoutes(app: FastifyInstance): Promise<void> {
         targetType: 'brand_member',
         targetId: userId,
         before: { status: member.status, role: member.role },
-        after: { status: 'suspended' },
+        after: { status: 'suspended', brand_id: brandId },
         ip: req.ip,
       });
     });
@@ -255,7 +257,7 @@ export async function brandMemberRoutes(app: FastifyInstance): Promise<void> {
         targetType: 'brand_member',
         targetId: userId,
         before: { status: member.status },
-        after: { status: 'active' },
+        after: { status: 'active', brand_id: brandId },
         ip: req.ip,
       });
     });

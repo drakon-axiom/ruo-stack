@@ -46,23 +46,18 @@ export async function sweepDunning(prisma: PrismaClient, email: EmailAdapter, su
   let expired = 0;
   for (const s of pastDue) {
     await checkpoint();
-    const to = await ownerEmail(prisma, supabase, s.brandId, checkpoint).catch(() => null);
+    // Notification delivery is queued atomically by subscription state transitions.
     const planName = registry[s.plan as PlanKey].name;
     const snapshot = { brandId: s.brandId, status: 'past_due' as const, pastDueSince: s.pastDueSince, currentPeriodEnd: s.currentPeriodEnd };
 
     // 1. One payment-failed notice on first sight.
     if (!s.dunningNotifiedAt) {
-      // Best effort notice, claimed once; a failed delivery is not retried.
+      // Track the sweep checkpoint; delivery has its own durable retry state.
       const claimed = await prisma.subscriptionState.updateMany({
         where: { ...snapshot, dunningNotifiedAt: null }, data: { dunningNotifiedAt: new Date() },
       });
       if (claimed.count !== 1) continue;
       await checkpoint();
-      if (to) {
-        await email
-          .send({ to, subject: `Payment failed — update your ${planName} plan`, text: `We couldn't process your ${planName} membership payment. Update your card in the billing portal to keep your plan features — you have ${graceDays} days before your membership expires.` })
-          .catch(() => {});
-      }
       notified++;
     }
 
@@ -86,11 +81,6 @@ export async function sweepDunning(prisma: PrismaClient, email: EmailAdapter, su
       });
       if (!changed) continue;
       await checkpoint();
-      if (to) {
-        await email
-          .send({ to, subject: `Your ${planName} plan has expired`, text: `After a failed payment and a ${graceDays}-day grace period, your ${planName} membership has expired and you're back on Starter. Your account, orders and wallet are unaffected — add a payment method in the billing portal to restore your plan.` })
-          .catch(() => {});
-      }
       expired++;
     }
   }

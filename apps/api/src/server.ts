@@ -1,3 +1,4 @@
+import {startEmailNotificationWorker} from './services/email-notifications/worker.ts';
 import { startCoaWritebackWorker } from './services/coa-writeback.ts';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
@@ -54,6 +55,7 @@ async function main() {
   );
   // Background: dunning — notify on past-due, suspend after the grace window.
   const c = getClients();
+  startEmailNotificationWorker((m)=>app.log.info(m));
   startCoaWritebackWorker(c.prisma,(m)=>app.log.info(m));
   startDunningWorker(
     c.prisma,

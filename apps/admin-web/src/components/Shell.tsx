@@ -1,3 +1,4 @@
+import {NotificationBadge} from './NotificationBadge.js';
 import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -52,6 +53,7 @@ const GROUPS: NavGroup[] = [
     group: 'Administration',
     items: [
       { to: '/admins', label: 'Admin Users & Roles', icon: UsersRound },
+      { to: '/notifications', label: 'Notifications & Email', icon: Megaphone },
       { to: '/audit', label: 'Audit Log', icon: ScrollText },
       { to: '/announcements', label: 'Announcements', icon: Megaphone },
       { to: '/ledger', label: 'Ledger & Reconciliation', icon: Scale },
@@ -92,6 +94,7 @@ export function Shell({ children }: { children: ReactNode }) {
       badge={<Badge tone="accent">{ROLE_LABEL[claims?.role ?? ''] ?? 'Admin'}</Badge>}
       headerRight={
         <>
+          <NotificationBadge/>
           <Button
             variant="ghost"
             size="sm"

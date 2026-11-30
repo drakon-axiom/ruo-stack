@@ -5,6 +5,9 @@
  */
 export interface EmailMessage {
   to: string;
+  /** Frozen sender for durable retries. */
+  from?: string;
+  idempotencyKey?: string;
   subject: string;
   text: string;
   html?: string;
