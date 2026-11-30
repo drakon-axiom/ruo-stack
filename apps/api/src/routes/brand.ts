@@ -1,3 +1,4 @@
+import {customerEmailLink} from '../services/email-notifications/customer-link.ts';
 import {queueEmail} from '../services/email-notifications/delivery.ts';
 import {loadConfig} from '../config.ts';
 import { catalogLotCoas } from '../services/catalog-coas.ts';
@@ -18,7 +19,7 @@ import { writeAudit } from '../audit.ts';
 import { requireBrand, requireBrandSurface } from '../middleware/guards.ts';
 import { effectivePlan } from '../services/subscription.ts';
 import { completeOnboarding } from '../services/onboarding.ts';
-import { BadRequest, Conflict, NotFound } from '../errors.ts';
+import { BadRequest, Conflict, NotFound, HttpError } from '../errors.ts';
 
 const NAME_LOCK_DAYS = 7;
 const NAME_LOCK_MS = NAME_LOCK_DAYS * 24 * 60 * 60 * 1000;
@@ -58,7 +59,7 @@ export async function brandRoutes(app: FastifyInstance): Promise<void> {
     try {
       const cfg=loadConfig();
       const confirmation=await supabaseAdmin.auth.admin.generateLink({type:'signup',email:body.email,password:body.password,options:{redirectTo:`${cfg.BRAND_PORTAL_URL}/login`}});
-      if(confirmation.error||confirmation.data.user?.id!==userId||!confirmation.data.properties?.action_link)throw BadRequest('confirmation_failed','Could not prepare your confirmation email. Please try again.');
+      if(confirmation.error||confirmation.data.user?.id!==userId||!confirmation.data.properties?.hashed_token)throw BadRequest('confirmation_failed','Could not prepare your confirmation email. Please try again.');
       const brand = await prisma.$transaction(async (tx) => {
         const b = await tx.brand.create({
           data: {
@@ -81,14 +82,23 @@ export async function brandRoutes(app: FastifyInstance): Promise<void> {
           after: { brand_name: b.brandName, referred_by: b.referredBy },
           ip: req.ip,
         });
-        await queueEmail(tx,{key:`signup-confirmation:${userId}`,type:'auth_confirmation',to:body.email,recipientGuard:{brandId:b.id,userId,role:'owner'},values:{name:body.full_name,account:body.brand_name,details:'Confirm your email using the link below, then sign in with the password you chose or request a sign-in link.',action_url:confirmation.data.properties.action_link},expiresAt:new Date(Date.now()+Math.min(1800,cfg.AUTH_EMAIL_TOKEN_TTL_SECONDS)*1000)});
+        await queueEmail(tx,{key:`signup-confirmation:${userId}`,type:'auth_confirmation',to:body.email,recipientGuard:{brandId:b.id,userId,role:'owner'},values:{name:body.full_name,account:body.brand_name,details:'Confirm your email using the link below, then sign in with the password you chose or request a sign-in link.',action_url:customerEmailLink(cfg.BRAND_PORTAL_URL,'signup',confirmation.data.properties.hashed_token)},expiresAt:new Date(Date.now()+Math.min(1800,cfg.AUTH_EMAIL_TOKEN_TTL_SECONDS)*1000)});
         return b;
       });
 
       return reply.code(201).send({ brand_id: brand.id, user_id: userId, referral_code: brand.referralCode, email_confirmation_required:true });
     } catch (err) {
       // Compensating action: remove the orphaned auth user so signup is all-or-nothing.
-      await supabaseAdmin.auth.admin.deleteUser(userId).catch(() => undefined);
+      let removed=false;
+      for(let attempt=0;attempt<3;attempt++){
+        try{const result=await supabaseAdmin.auth.admin.deleteUser(userId);if(!result.error){removed=true;break;}}catch{/* Retry only the identity created by this request. */}
+        if(attempt<2)await new Promise(resolve=>setTimeout(resolve,100*(attempt+1)));
+      }
+      if(!removed){
+        await writeAudit(prisma,{actorType:'system',actorId:null,action:'brand.signup_cleanup_failed',targetType:'auth_user',targetId:userId,reason:'Signup could not complete and Auth identity cleanup failed; reconcile before retrying',ip:req.ip}).catch(()=>undefined);
+        req.log.error({authUserId:userId},'Signup cleanup failed; reconcile this Auth identity before retrying');
+        throw new HttpError(503,'signup_reconciliation_required',`Account setup could not finish. Contact support with reference ${userId}.`);
+      }
       throw err;
     }
   });

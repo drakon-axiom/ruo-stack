@@ -1,3 +1,4 @@
+import {customerEmailLink} from '../services/email-notifications/customer-link.ts';
 import {loadConfig} from '../config.ts';
 import {queueEmail} from '../services/email-notifications/delivery.ts';
 import type { Prisma } from '@ruostack/db';
@@ -105,10 +106,10 @@ export async function brandMemberRoutes(app: FastifyInstance): Promise<void> {
     let inviteLink: string;
     try {
       const link = await supabaseAdmin.auth.admin.generateLink({ type: 'invite', email: body.email,options:{redirectTo:`${loadConfig().BRAND_PORTAL_URL}/create-password`} });
-      if (link.error || link.data.user?.id !== userId || !link.data.properties?.action_link) {
+      if (link.error || link.data.user?.id !== userId || !link.data.properties?.hashed_token) {
         throw new Error('Could not create the invitation');
       }
-      inviteLink = link.data.properties.action_link;
+      inviteLink = customerEmailLink(loadConfig().BRAND_PORTAL_URL,'invite',link.data.properties.hashed_token);
       await asOwner(brandId, actorId, async (tx) => {
         await tx.userProfile.upsert({
           where: { id: userId },

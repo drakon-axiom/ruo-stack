@@ -38,3 +38,4 @@ describe.skipIf(process.env.RUN_DB_TESTS!=='1')('durable email',()=>{
  await expect(saveTemplate(db,'customer_welcome','stale','Hello',1,'test')).rejects.toThrow();
  });
 });
+describe.skipIf(process.env.RUN_DB_TESTS!=='1')('legacy admin invitation cutoff',()=>{it('does not send an old plaintext-password invitation',async()=>{const d=await queueEmail(db,{key:randomUUID(),type:'admin_invitation',to:'old@test.local',values:{details:'Temporary password: old-secret',action_url:'https://backend.test/login'}});let sent=false;await deliverEmail(db,{async send(){sent=true;}},d.id);expect(sent).toBe(false);expect((await db.emailDelivery.findUniqueOrThrow({where:{id:d.id}})).payloadCipher).toBe('');});});

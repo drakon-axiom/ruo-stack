@@ -1,3 +1,4 @@
+import {EmailLink} from './screens/EmailLink.js';
 import { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useAuth } from './lib/auth.js';
@@ -74,6 +75,7 @@ const COMING = [
 export function App() {
   return (
     <Routes>
+      <Route path="/email-link" element={<EmailLink />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/login" element={<Login />} />
       <Route path="/forgot" element={<Forgot />} />

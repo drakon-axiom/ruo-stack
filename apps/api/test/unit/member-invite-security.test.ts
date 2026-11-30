@@ -24,7 +24,7 @@ beforeEach(async () => {
   f.deleteUser.mockResolvedValue({ error: null });
   f.transaction.mockImplementation(async cb => cb({ $executeRaw: async () => 1, emailTemplateOverride: { findUnique: async () => null }, emailDelivery: { upsert: async () => ({}) }, userProfile: { upsert: async () => ({}) }, brandMember: { findUnique: async () => ({ role: 'owner', status: 'active' }), create: async () => ({}) }, brandUserRole: { create: async () => ({}) }, auditLog: { create: async () => ({}) } }));
   f.sendInvite.mockResolvedValue({data:{user:{id:userId,email:'member@example.test'}},error:null});
-  f.link.mockResolvedValue({ data: { user: { id: userId }, properties: { action_link: 'https://auth.example.test/invite' } }, error: null });
+  f.link.mockResolvedValue({ data: { user: { id: userId }, properties: { hashed_token:'test-hash', action_link: 'https://auth.example.test/invite' } }, error: null });
   app = Fastify();
   await app.register(brandMemberRoutes);
 });
@@ -99,7 +99,7 @@ describe('initial invitation identity ownership', () => {
     expect(res.json().user_id).toBe(userId);
   });
   it('rejects a link for another identity and compensates only the newly-created user', async () => {
-    f.link.mockResolvedValue({ data: { user: { id: 'other-user' }, properties: { action_link: 'https://auth.example.test/other' } }, error: null });
+    f.link.mockResolvedValue({ data: { user: { id: 'other-user' }, properties: { hashed_token:'test-hash', action_link: 'https://auth.example.test/other' } }, error: null });
     const res = await invite();
     expect(res.statusCode).toBe(409);
     expect(res.body).not.toContain('https://auth');

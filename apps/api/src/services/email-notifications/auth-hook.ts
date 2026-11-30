@@ -1,3 +1,4 @@
+import {customerEmailLink} from './customer-link.ts';
 import {Webhook} from 'standardwebhooks';
 import {z} from 'zod';
 import type {TemplateValues} from './templates.ts';
@@ -13,7 +14,7 @@ export function authEmailMessages(raw:unknown,supabaseUrl:string,portalUrl:strin
  const make=(to:string,hash?:string,code?:string)=>{
   z.string().email().parse(to);let action_url=portalUrl;
   if(e.email_action_type==='reauthentication'){if(!code)throw Error('Missing verification code');}
-  else if(!e.email_action_type.endsWith('_notification')){if(!hash)throw Error('Missing token hash');const url=new URL('/auth/v1/verify',supabaseUrl);url.searchParams.set('token',hash);url.searchParams.set('type',e.email_action_type==='email'?'magiclink':e.email_action_type);url.searchParams.set('redirect_to',redirect.toString());action_url=url.toString();}
+  else if(!e.email_action_type.endsWith('_notification')){if(!hash)throw Error('Missing token hash');action_url=customerEmailLink(portalUrl,e.email_action_type,hash);}
   return {type,to,values:{name:String(user.user_metadata?.full_name??'there'),account:'RUOStack',email:to,details:e.email_action_type.endsWith('_notification')?'An account security setting changed. If this was not you, contact support immediately.':'Use the secure link or code below. If you did not request this, ignore this message.',action_url,code:code??''}};
  };
  if(e.email_action_type==='email_change'){

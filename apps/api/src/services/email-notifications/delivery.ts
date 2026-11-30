@@ -29,6 +29,9 @@ export async function deliverEmail(db:PrismaClient,sender:EmailAdapter,id:string
  if(!claimed.count)return;
  try{
   const {recipientGuard,adminInvitation,...message}=JSON.parse(decryptSecret(current.payloadCipher,cipherKey())) as EmailMessage & {recipientGuard?:RecipientGuard;adminInvitation?:{adminId:string;tokenHash:string}};
+  if(current.type==='admin_invitation'&&!adminInvitation){
+   await db.emailDelivery.update({where:{id},data:{status:'cancelled',payloadCipher:'',leaseUntil:null,lastError:'Legacy invitation retired; use Resend invite from Admin Users'}});return;
+  }
   if(adminInvitation){
    const admin=await db.adminUser.findUnique({where:{id:adminInvitation.adminId}});
    const token=await db.adminPasswordResetToken.findUnique({where:{tokenHash:adminInvitation.tokenHash}});
