@@ -1,3 +1,4 @@
+import { apiUrl } from '../../lib/api-url.js';
 import type { CatalogLotCoa } from '@ruostack/shared';
 
 export function CatalogLotCoas({ reports }: { reports: CatalogLotCoa[] }) {
@@ -16,8 +17,8 @@ export function CatalogLotCoas({ reports }: { reports: CatalogLotCoa[] }) {
               {report.lots.map(lot => <li key={lot.lotCode}>{lot.lotCode}: {lot.availableUnits.toLocaleString()} units</li>)}
             </ul>
             <div className="mt-2 flex flex-wrap gap-3 text-accent">
-              <a href={`/coa/${report.publicId}`} target="_blank" rel="noopener noreferrer" aria-label={`View COA ${report.reportNumber}`}>View COA</a>
-              <a href={`/coa/${report.publicId}/download`} target="_blank" rel="noopener noreferrer" aria-label={`Download PDF ${report.reportNumber}`}>Download PDF</a>
+              <a href={apiUrl(`/coa/${report.publicId}/view`)} target="_blank" rel="noopener noreferrer" aria-label={`View COA ${report.reportNumber}`}>View COA</a>
+              <a href={apiUrl(`/coa/${report.publicId}/download`)} target="_blank" rel="noopener noreferrer" aria-label={`Download PDF ${report.reportNumber}`}>Download PDF</a>
             </div>
           </li>
         ))}

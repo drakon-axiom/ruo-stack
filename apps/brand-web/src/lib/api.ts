@@ -1,3 +1,4 @@
+import { apiUrl } from './api-url.js';
 import { supabase } from './supabase.js';
 
 // Brand API client. The Bearer token is the Supabase access token (carrying the
@@ -5,8 +6,7 @@ import { supabase } from './supabase.js';
 // is the one unauthenticated call (it creates the auth user + brand atomically).
 // Derive the API origin from the host that served this page (so it works from
 // localhost, a LAN IP, or a Tailscale IP) unless VITE_API_BASE_URL overrides it.
-const API_BASE =
-  import.meta.env.VITE_API_BASE_URL || `${window.location.protocol}//${window.location.hostname}:3901`;
+
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -29,7 +29,7 @@ export async function api<T = unknown>(
     const token = data.session?.access_token;
     if (token) headers.authorization = `Bearer ${token}`;
   }
-  const res = await fetch(`${API_BASE}${path}`, {
+  const res = await fetch(apiUrl(path), {
     method,
     headers,
     body: hasBody ? JSON.stringify(body) : undefined,
@@ -56,7 +56,7 @@ export async function apiDownload(path: string, filename: string): Promise<void>
   const { data } = await supabase.auth.getSession();
   const token = data.session?.access_token;
   if (token) headers.authorization = `Bearer ${token}`;
-  const res = await fetch(`${API_BASE}${path}`, { headers });
+  const res = await fetch(apiUrl(path), { headers });
   if (!res.ok) throw new ApiError(res.status, 'download_failed', 'Download failed');
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);

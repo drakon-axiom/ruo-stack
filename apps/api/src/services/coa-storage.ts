@@ -8,6 +8,6 @@ export function coaStorage():CoaStorage {
   async read(key){const {data,error}=await bucket.download(key);if(error)throw error;return {bytes:Buffer.from(await data.arrayBuffer()),type:data.type};},
   async write(key,bytes){const {error}=await bucket.upload(key,bytes,{contentType:'application/pdf',upsert:false});if(error)throw error;},
   async remove(key){const {error}=await bucket.remove([key]);if(error)throw error;},
-  async signDownload(key,seconds){const {data,error}=await bucket.createSignedUrl(key,seconds,{download:true});if(error)throw error;return data.signedUrl;},
+  async signDownload(key,seconds,download=true){const {data,error}=await bucket.createSignedUrl(key,seconds,{download});if(error)throw error;return data.signedUrl;},
  };
 }

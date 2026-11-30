@@ -14,10 +14,13 @@ export async function publicCoaRoutes(app:FastifyInstance){
  if(req.headers.accept?.includes('application/json'))return doc;
  return reply.type('text/html').send(html(`<h1>${escape(doc.product)}</h1><p>Report ${escape(doc.reportNumber)} · ${escape(doc.lab)} · ${doc.testDate}</p><p>Status: ${doc.status}</p>${doc.status==='withdrawn'?'<p>This report has been withdrawn. Contact the supplier.</p>':`<a href="/coa/${publicId}/download">Download PDF</a>`}<p>This is a product certificate reference. An order’s actual lot assignment is shown in its order details.</p>`));
  });
- app.get('/coa/:publicId/download',async(req,reply)=>{
+ // Both actions recheck publication; signed URLs expire after five minutes.
+ for(const action of ['view','download'] as const){
+ app.get(`/coa/:publicId/${action}`,async(req,reply)=>{
  const {publicId}=params.parse(req.params);const doc=await readPublicCoa(prisma,publicId);if(doc.status!=='published')throw new HttpError(410,'withdrawn','Certificate withdrawn');
- const row=await prisma.coaRevision.findUniqueOrThrow({where:{publicId}});if(!row.objectKey)throw NotFound();return reply.redirect(await coaStorage().signDownload(row.objectKey,300));
+ const row=await prisma.coaRevision.findUniqueOrThrow({where:{publicId}});if(!row.objectKey||row.status!=='published')throw NotFound();return reply.redirect(await coaStorage().signDownload(row.objectKey,300,action==='download'));
  });
+ }
  app.get('/coa/products/:publicId',async(req,reply)=>{
  const {publicId}=params.parse(req.params);const p=await prisma.catalogProduct.findFirst({where:{id:publicId,isPublished:true,archived:false}});if(!p)throw NotFound();
  const docs=await prisma.coaRevision.findMany({where:{document:{productId:p.id},status:'published'},orderBy:{createdAt:'desc'},take:100,include:{lots:{where:{state:'released',OR:[{expiresAt:null},{expiresAt:{gt:new Date()}}]},select:{lotCode:true}}}});

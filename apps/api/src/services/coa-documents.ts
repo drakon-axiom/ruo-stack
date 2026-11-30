@@ -10,7 +10,7 @@ export interface CoaStorage {
  read(key:string):Promise<{bytes:Buffer;type:string}>;
  write(key:string,bytes:Buffer):Promise<void>;
  remove(key:string):Promise<void>;
- signDownload(key:string,seconds:number):Promise<string>;
+ signDownload(key:string,seconds:number,download?:boolean):Promise<string>;
 }
 function authorize(actor:CoaActor,access:'view'|'write'='write') {if(!(access==='write'?canWrite:canView)(actor.role,'catalog'))throw Forbidden();}
 export function coaDto(r:CoaRevision){const {id,documentId,publicId,filename,sizeBytes,lab,reportNumber,status,sha256,withdrawalReason}=r;return {id,documentId,publicId,filename,sizeBytes,lab,reportNumber,status,sha256,withdrawalReason,testDate:r.testDate.toISOString().slice(0,10),createdAt:r.createdAt.toISOString()};}
