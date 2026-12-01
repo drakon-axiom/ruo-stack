@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { importProducts } from '../../src/services/inventory/catalog.ts';
+import { performInventorySync } from '../../src/services/inventory/sync.ts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { getPrisma, type AdminRole } from '@ruostack/db';
@@ -229,4 +232,44 @@ describe.skipIf(!RUN)('catalog CRUD + lifecycle (DB integration)', () => {
     expect(actions).toContain('catalog.archived');
     expect(actions).toContain('catalog.unarchived');
   });
+  async function importedDraft(){
+    const remote={id:String(Math.floor(Math.random()*1e12)),sku:'IMPORT-'+randomUUID(),name:'Imported draft',active:true,bundle:false};
+    const result=await importProducts(prisma,{key:randomUUID(),items:[{remote,unitLabel:'kit',unitConfirmed:true}]},adminIds[0]!);
+    const id=result[0]!.productId!;created.push(id);return {id,remote};
+  }
+  it('deletes an imported preview draft while retaining snapshot and audit history',async()=>{
+    const {id,remote}=await importedDraft();
+    const run=await prisma.inventorySyncRun.create({data:{trigger:'test',configVersion:0,status:'complete'}});
+    await prisma.inventoryBalance.create({data:{runId:run.id,productId:id,warehouseId:'se-249391',locationId:'se-1',onHand:5,available:5}});
+    await prisma.inventoryMapping.update({where:{productId:id},data:{snapshotId:run.id,onHand:5,available:5,observedAt:new Date()}});
+    const incident=await prisma.inventoryException.create({data:{key:'mapping:'+id,kind:'inventory_unknown',productId:id,detail:'Test incident'}});
+    const response=await del(id);expect(response.statusCode).toBe(200);
+    expect(await prisma.catalogProduct.findUnique({where:{id}})).toBeNull();
+    expect(await prisma.inventoryMapping.findUnique({where:{productId:id}})).toBeNull();
+    expect(await prisma.inventoryBalance.count({where:{productId:id}})).toBe(1);
+    expect(await prisma.inventoryException.findUnique({where:{id:incident.id}})).toMatchObject({status:'resolved',resolvedBy:adminIds[0]});
+    expect(await prisma.auditLog.findFirst({where:{action:'catalog.deleted',targetId:id}})).not.toBeNull();
+    expect(await prisma.inventoryMapping.count({where:{externalProductId:remote.id}})).toBe(0);
+  });
+  it('returns an archive instruction for an inventory-activated product',async()=>{
+    const {id}=await importedDraft();await prisma.inventoryMapping.update({where:{productId:id},data:{enabled:true,activatedAt:new Date()}});
+    const response=await del(id);expect(response.statusCode).toBe(409);expect(response.json()).toMatchObject({error:'delete_blocked',message:expect.stringMatching(/archive/i)});
+    expect(await prisma.inventoryMapping.findUnique({where:{productId:id}})).not.toBeNull();
+  });
+  it('returns an archive instruction for certificate history instead of a database error',async()=>{
+    const {id}=await importedDraft();await prisma.coaDocument.create({data:{productId:id}});
+    const response=await del(id);expect(response.statusCode).toBe(409);expect(response.json().message).toMatch(/archive/i);
+    expect(await prisma.inventoryMapping.findUnique({where:{productId:id}})).not.toBeNull();
+  });
+  it('cannot recreate a deleted mapping from an in-flight sync',async()=>{
+    const {id,remote}=await importedDraft();const cfg=await prisma.inventoryConnection.upsert({where:{id:'shipstation'},create:{enabled:true,warehouseIds:['se-249391']},update:{enabled:true,warehouseIds:['se-249391']}});
+    const job=await prisma.inventorySyncRun.create({data:{trigger:'test',productIds:[id],configVersion:cfg.version}});
+    const source={product:async()=>remote,inventory:async()=>{expect((await del(id)).statusCode).toBe(200);return [{sku:remote.sku,onHand:5,available:5,locationId:'se-1'}];}};
+    await performInventorySync(prisma,job.id,source);
+    expect(await prisma.inventoryMapping.findUnique({where:{productId:id}})).toBeNull();
+    expect(await prisma.catalogProduct.findUnique({where:{id}})).toBeNull();
+    await performInventorySync(prisma,job.id,{product:async()=>remote,inventory:async()=>[]});
+    expect((await prisma.inventorySyncRun.findUniqueOrThrow({where:{id:job.id}})).status).toBe('complete');
+  });
+
 });

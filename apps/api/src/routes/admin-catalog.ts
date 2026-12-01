@@ -1,3 +1,4 @@
+import {lockInventoryConfig} from '../services/inventory/catalog.ts';
 import {inventoryAvailability} from '../services/inventory/availability.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
@@ -308,17 +309,34 @@ export async function adminCatalogRoutes(app: FastifyInstance): Promise<void> {
   // while leaving the product in the brand's storefront carrying our SKU.
   app.delete('/api/admin/catalog/:id', { preHandler: requireAdmin('catalog', 'write') }, async (req) => {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const existing = await prisma.catalogProduct.findUnique({ where: { id } });
-    if (!existing) throw NotFound('Product not found');
-
-    const [orderItemCount, provisioningCount] = await Promise.all([
-      prisma.orderItem.count({ where: { productId: id } }),
-      prisma.productProvisioning.count({ where: { catalogProductId: id } }),
-    ]);
-    const blocker = catalogDeleteBlocker({ isPublished: existing.isPublished, orderItemCount, provisioningCount });
-    if (blocker) throw Conflict('delete_blocked', blocker);
-
     await prisma.$transaction(async (tx) => {
+      // Match inventory import/sync lock order. The stronger product lock also
+      // prevents new foreign-key references appearing after the history checks.
+      await lockInventoryConfig(tx);
+      await tx.$queryRaw`SELECT id FROM catalog_product WHERE id=${id}::uuid FOR UPDATE`;
+      const existing = await tx.catalogProduct.findUnique({ where: { id } });
+      if (!existing) throw NotFound('Product not found');
+      const [orderItemCount, provisioningCount, mapping, reservationCount, lotCount, certificateCount] = await Promise.all([
+        tx.orderItem.count({ where: { productId: id } }),
+        tx.productProvisioning.count({ where: { catalogProductId: id } }),
+        tx.inventoryMapping.findUnique({ where: { productId: id } }),
+        tx.inventoryReservation.count({ where: { productId: id } }),
+        tx.productLot.count({ where: { productId: id } }),
+        tx.coaDocument.count({ where: { productId: id } }),
+      ]);
+      const blocker = catalogDeleteBlocker({ isPublished: existing.isPublished, orderItemCount, provisioningCount });
+      if (blocker) throw Conflict('delete_blocked', blocker);
+      if (mapping?.enabled || mapping?.activatedAt || reservationCount || lotCount || certificateCount) {
+        throw Conflict('delete_blocked', 'This product has inventory activation, reservation, lot, or certificate history. Archive it instead.');
+      }
+
+      // A preview mapping is setup data, not fulfillment history. Unlink it
+      // locally; never delete or adjust the upstream ShipStation product.
+      await tx.inventoryMapping.deleteMany({ where: { productId: id } });
+      await tx.inventoryException.updateMany({
+        where: { productId: id, status: 'open' },
+        data: { status: 'resolved', resolvedAt: new Date(), resolvedBy: req.admin!.adminUserId, reason: 'Unpublished draft deleted' },
+      });
       await tx.catalogProduct.delete({ where: { id } });
       await writeAudit(tx, {
         actorType: 'admin',
@@ -326,7 +344,7 @@ export async function adminCatalogRoutes(app: FastifyInstance): Promise<void> {
         action: AUDIT_ACTIONS.catalogDeleted,
         targetType: 'catalog_product',
         targetId: id,
-        before: snapshot(existing),
+        before: { ...snapshot(existing), inventory_mapping: mapping ? { external_product_id: mapping.externalProductId, external_sku: mapping.externalSku, snapshot_id: mapping.snapshotId } : null },
         ip: req.ip,
       });
     });
