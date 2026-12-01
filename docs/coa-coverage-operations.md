@@ -37,3 +37,5 @@ Review fixes preserve older published references on public product pages without
 The 500-unit, 200/300 pilot uses isolated database and browser fixtures. No synthetic reports are published into live customer inventory. The first live attachment must use the real PDF and a fresh, confirmed ShipStation mapping. This avoids fabricated laboratory evidence; it leaves the real product selection and PDF contents to the operator.
 
 Implementation tasks were integrated together because model, save and projection compatibility are coupled; this produced a larger initial commit, followed by one independently reviewed regression-fix commit. No review findings were deferred.
+
+Release `966c6f5` deployed with migrations49–51. Verification:799 API tests,62 portal tests,3 browser tests; types/builds pass. Production health, protected routes and both portal boots pass; existing physical-lot links remain intact and certificate writebacks show no failures. Database archive and reconciliation report are private server files outside git.

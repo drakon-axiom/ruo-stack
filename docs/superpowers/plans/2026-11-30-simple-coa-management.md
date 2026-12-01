@@ -2,7 +2,7 @@
 
 > For agentic workers: Use `superpowers:executing-plans` to implement this plan task by task. Complete focused regression tests and reviewable commits before advancing. Preserve shipped-order evidence throughout migration.
 
-**Status:** Implemented on `feat/simple-coa`; release verification and independent review in progress. See `docs/coa-coverage-operations.md`.
+**Status:** Implemented, independently reviewed and deployed. Code release `966c6f5`; migrations49–51 applied. See `docs/coa-coverage-operations.md`.
 **Date:** 2026-11-30
 **Goal:** An authorized admin attaches a PDF, enters covered quantity, and saves the product; validation, publication and batch association happen behind that single action.
 **Architecture:** ShipStation owns physical stock. Certificate coverage describes portions of that stock, independently of evidence identifying which physical lot shipped. Reuse existing COA storage, immutable revisions, public links, audits and writeback infrastructure.
@@ -155,18 +155,20 @@ Extend the existing customer catalog response with inventory freshness/availabil
 
 ## Rollout and acceptance
 
-- [ ] Complete the inventory plan and verify warehouse/unit/snapshot behavior first.
-- [ ] Back up production and validate the archive before additive coverage/metadata migrations.
-- [ ] Deploy compatible readers/response fields before enabling the new editor. Update all consumers that previously assumed laboratory/test date are always populated.
-- [ ] Backfill existing structured lot/COA links into coverage without duplicating quantities. Produce a reconciliation report for mismatches, missing PDFs and legacy IDs/URLs; do not invent evidence from an opaque legacy reference.
-- [ ] Enable one pilot product. Verify upload + quantity + Save, then confirm both 200/300 reports appear and download correctly on Research Peptides.
-- [ ] Verify a stock increase becomes uncovered and an ambiguous multi-batch decrease flags quantities without hiding valid PDFs or guessing consumption.
-- [ ] Run unit/integration suites, type checks, builds and browser tests; review concurrency, upload cleanup, authorization and historical compatibility.
-- [ ] Verify protected/public routes, production UI, downstream job statuses and existing order documents before expanding.
-- [ ] Document operator repair steps and retain advanced controls during transition. Do not send real customer messages during verification.
+- [x] Complete the inventory plan and verify warehouse/unit/snapshot behavior first.
+- [x] Back up production and validate the archive before additive coverage/metadata migrations.
+- [x] Deploy compatible readers/response fields before enabling the new editor. Update all consumers that previously assumed laboratory/test date are always populated.
+- [x] Backfill existing structured lot/COA links into coverage without duplicating quantities. Produce a reconciliation report for mismatches, missing PDFs and legacy IDs/URLs; do not invent evidence from an opaque legacy reference.
+- [x] Verify one isolated 500-unit pilot with 200/300 reports, plus customer browser view/download navigation. Production uses actual reports; no synthetic laboratory evidence was published.
+- [x] Verify a stock increase becomes uncovered and an ambiguous multi-batch decrease flags quantities without hiding valid PDFs or guessing consumption.
+- [x] Run unit/integration suites, type checks, builds and browser tests; review concurrency, upload cleanup, authorization and historical compatibility.
+- [x] Verify protected/public routes, production UI, downstream job statuses and existing order documents before expanding.
+- [x] Document operator repair steps and retain advanced controls during transition. Do not send real customer messages during verification.
 
 Rollback hides the new editor while preserving documents, batches, history and compatibility readers. It must not delete uploaded PDFs, revert shipped allocations, or change ShipStation inventory.
 
 ## Acceptance summary
 
 An admin can attach Report A for 200 selling units and Report B for 300 selling units to a product with 500 on hand, save once, and see both downloadable on the customer product line. No manual receive/release/tracking steps are required. ShipStation stock remains 500. Missing coverage does not block sales. Historical shipments remain unchanged, and uncertain future depletion is explicitly reconciled instead of guessed.
+
+Release evidence: API799/799, admin26/26, brand36/36, browser3/3, type checks and builds pass. Production: local/public health200, protected coverage401, both portal boot checks200 with no runtime errors, one existing physical lot linked without duplicating balances, public product certificate page200, zero failed certificate writebacks. Private backup and reconciliation report retained outside git.
