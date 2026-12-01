@@ -60,6 +60,7 @@ export const EnvSchema = z.object({
   WAREHOUSE_FROM_STATE: z.string().default('CA'),
   WAREHOUSE_PHONE: z.string().default('5555550100'),
   // ShipStation (optional — falls back to the computed rater if absent).
+  SHIPSTATION_V2_API_KEY: z.string().optional(),
   SHIPSTATION_API_KEY: z.string().optional(),
   SHIPSTATION_API_SECRET: z.string().optional(),
   // Carrier codes to rate against (comma-sep); if absent, all configured carriers.
