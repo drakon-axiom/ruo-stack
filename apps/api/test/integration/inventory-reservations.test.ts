@@ -157,5 +157,157 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
         }),
       ).toBe(0);
     });
+    it('does not subtract historical shipments from an activated opening balance', async () => {
+      const f = await fixture();
+      const old = new Date(Date.now() - 86400000);
+      const o = await f.order(1);
+      await db.order.update({
+        where: { id: o.id },
+        data: {
+          createdAt: old,
+          status: 'shipped',
+          shippedAt: old,
+          exportedAt: old,
+        },
+      });
+      await db.inventoryMapping.update({
+        where: { productId: f.p.id },
+        data: { activatedAt: new Date() },
+      });
+      await prepareShipstationExport(db, o.id);
+      expect(
+        await db.inventoryReservation.count({ where: { orderId: o.id } }),
+      ).toBe(0);
+      expect(
+        (await inventoryAvailability(db, [f.p.id])).get(f.p.id)
+          ?.availableToOrder,
+      ).toBe(1);
+    });
+    it('preserves export window timestamps across bookkeeping and repeat pulls', async () => {
+      const f = await fixture();
+      const o = await f.order(1);
+      const before = new Date(Date.now() - 60000);
+      await db.order.update({
+        where: { id: o.id },
+        data: { updatedAt: before },
+      });
+      expect(await prepareShipstationExport(db, o.id)).not.toBeNull();
+      expect(
+        (await db.order.findUniqueOrThrow({ where: { id: o.id } })).updatedAt,
+      ).toEqual(before);
+      await prepareShipstationExport(db, o.id);
+      expect(
+        (await db.order.findUniqueOrThrow({ where: { id: o.id } })).updatedAt,
+      ).toEqual(before);
+    });
+
+    it.each([1, 2])(
+      'permits concurrent order inserts with %i available units without lock upgrades',
+      async (availableUnits) => {
+        const f = await fixture();
+        await db.inventoryMapping.update({
+          where: { productId: f.p.id },
+          data: { available: availableUnits, onHand: availableUnits },
+        });
+        let arrivals = 0,
+          release!: () => void;
+        const gate = new Promise<void>((r) => (release = r));
+        const create = () =>
+          db.$transaction(
+            async (tx) => {
+              const o = await tx.order.create({
+                data: {
+                  brandId: f.b.id,
+                  recipientName: 'Test',
+                  address1: '1 Main',
+                  city: 'Austin',
+                  state: 'TX',
+                  zip: '78701',
+                  wholesaleTotalCents: 0,
+                  shippingTotalCents: 0,
+                  walletChargeCents: 0,
+                  items: {
+                    create: {
+                      productId: f.p.id,
+                      qty: 1,
+                      unitWholesaleCents: 1,
+                    },
+                  },
+                },
+              });
+              if (++arrivals === 2) release();
+              await gate;
+              return syncOrderInventory(tx, o.id, 'reject');
+            },
+            { timeout: 10000 },
+          );
+        const results = await Promise.allSettled([create(), create()]);
+        expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(
+          availableUnits,
+        );
+        for (const r of results)
+          if (r.status === 'rejected')
+            expect(r.reason).toMatchObject({ statusCode: 409 });
+      },
+    );
+    it('counts reflected reservations again when their snapshot evidence is obsolete', async () => {
+      const f = await fixture();
+      const o = await f.order(1);
+      const oldSnapshot = randomUUID(),
+        newSnapshot = randomUUID();
+      await db.inventoryReservation.create({
+        data: {
+          orderId: o.id,
+          productId: f.p.id,
+          qty: 1,
+          state: 'reflected',
+          snapshotId: oldSnapshot,
+          evidence: { snapshotId: oldSnapshot },
+        },
+      });
+      await db.inventoryMapping.update({
+        where: { productId: f.p.id },
+        data: { snapshotId: newSnapshot },
+      });
+      expect(
+        (await inventoryAvailability(db, [f.p.id])).get(f.p.id)
+          ?.availableToOrder,
+      ).toBe(0);
+    });
+    it('resolves obsolete awaiting-stock incidents on cancellation', async () => {
+      const f = await fixture();
+      const o = await f.order(2);
+      await db.$transaction((tx) => syncOrderInventory(tx, o.id));
+      await db.order.update({
+        where: { id: o.id },
+        data: { status: 'cancelled' },
+      });
+      await db.$transaction((tx) => syncOrderInventory(tx, o.id));
+      expect(
+        await db.inventoryException.count({
+          where: { key: 'order:' + o.id, status: 'open' },
+        }),
+      ).toBe(0);
+    });
+
+    it('caps customer and submission availability by eligible lots', async () => {
+      const f = await fixture();
+      await db.catalogProduct.update({
+        where: { id: f.p.id },
+        data: { lotTracking: true },
+      });
+      await db.productLot.update({
+        where: { id: f.lot.id },
+        data: { state: 'quarantined' },
+      });
+      expect(
+        (await inventoryAvailability(db, [f.p.id])).get(f.p.id)
+          ?.availableToOrder,
+      ).toBe(0);
+      const o = await f.order(1);
+      await expect(
+        db.$transaction((tx) => syncOrderInventory(tx, o.id, 'reject')),
+      ).rejects.toMatchObject({ statusCode: 409 });
+    });
   },
 );

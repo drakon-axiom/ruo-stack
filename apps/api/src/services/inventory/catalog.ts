@@ -1,3 +1,4 @@
+import { enqueueCoaWriteback } from '../coa-outbox.ts';
 import { lockProducts } from '../lot-inventory.ts';
 import { createHash } from 'node:crypto';
 import type { PrismaClient, Prisma } from '@ruostack/db';
@@ -73,11 +74,12 @@ export async function configureInventory(
   actor: string,
 ) {
   if (
-    input.warehouseIds.length !== 1 ||
-    input.warehouseIds[0] !== APPROVED_WAREHOUSE ||
-    !warehouses.some(
-      (w) => w.id === APPROVED_WAREHOUSE && w.name === 'Fulfillment Center',
-    )
+    input.enabled &&
+    (input.warehouseIds.length !== 1 ||
+      input.warehouseIds[0] !== APPROVED_WAREHOUSE ||
+      !warehouses.some(
+        (w) => w.id === APPROVED_WAREHOUSE && w.name === 'Fulfillment Center',
+      ))
   )
     throw Conflict(
       'warehouse_not_verified',
@@ -109,6 +111,11 @@ export async function configureInventory(
     const changedScope =
       JSON.stringify(old.warehouseIds) !== JSON.stringify(input.warehouseIds) ||
       old.remoteStoreId !== input.remoteStoreId;
+    if (!input.enabled && changedScope)
+      throw Conflict(
+        'pause_scope',
+        'Pause with the current warehouse and store settings',
+      );
     const c = await tx.inventoryConnection.update({
       where: { id: old.id },
       data: {
@@ -132,6 +139,13 @@ export async function configureInventory(
           version: { increment: 1 },
         },
       });
+    if (old.enabled !== c.enabled || changedScope) {
+      for (const m of await tx.inventoryMapping.findMany({
+        where: { enabled: true },
+        select: { productId: true },
+      }))
+        await enqueueCoaWriteback(tx, 'product', m.productId);
+    }
     await writeAudit(tx, {
       actorType: 'admin',
       actorId: actor,

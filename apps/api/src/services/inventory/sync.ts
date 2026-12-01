@@ -70,21 +70,39 @@ export async function performInventorySync(
   source: InventorySource = inventoryClient(),
   checkpoint: () => Promise<void> = async () => {},
 ) {
-  const run = await db.inventorySyncRun.findUniqueOrThrow({ where: { id } });
-  if (run.status !== 'pending') return;
-  const cfg = await connection(db);
-  const mappings = await db.inventoryMapping.findMany({
-    where: run.productIds.length ? { productId: { in: run.productIds } } : {},
+  const claimed = await db.$transaction(async (tx) => {
+    await lockInventoryConfig(tx);
+    const run = await tx.inventorySyncRun.findUniqueOrThrow({ where: { id } });
+    if (run.status !== 'pending') return null;
+    const cfg = await connection(tx);
+    if (run.configVersion !== cfg.version || !cfg.enabled) {
+      await tx.inventorySyncRun.update({
+        where: { id },
+        data: {
+          status: 'superseded',
+          completedAt: new Date(),
+          lastError: 'Settings changed; superseded by current configuration',
+        },
+      });
+      return null;
+    }
+    const attempt = await tx.inventorySyncRun.update({
+      where: { id },
+      data: {
+        status: 'running',
+        startedAt: new Date(),
+        attempts: { increment: 1 },
+      },
+    });
+    const mappings = await tx.inventoryMapping.findMany({
+      where: attempt.productIds.length
+        ? { productId: { in: attempt.productIds } }
+        : {},
+    });
+    return { run: attempt, cfg, mappings };
   });
-  const claimed = await db.inventorySyncRun.updateMany({
-    where: { id, status: 'pending' },
-    data: {
-      status: 'running',
-      startedAt: new Date(),
-      attempts: { increment: 1 },
-    },
-  });
-  if (!claimed.count) return;
+  if (!claimed) return;
+  const { run, cfg, mappings } = claimed;
   const startedAt = new Date();
   try {
     if (cfg.version !== run.configVersion || !cfg.enabled)
@@ -107,6 +125,11 @@ export async function performInventorySync(
     await db.$transaction(
       async (tx) => {
         await lockInventoryConfig(tx);
+        const active = await tx.inventorySyncRun.findUniqueOrThrow({
+          where: { id },
+        });
+        if (active.status !== 'running' || active.attempts !== run.attempts)
+          throw Conflict('attempt_replaced', 'Inventory attempt was replaced');
         const current = await connection(tx);
         if (current.version !== cfg.version || !current.enabled)
           throw Conflict(
@@ -178,6 +201,24 @@ export async function performInventorySync(
               })),
             });
             await resolveInventoryException(tx, 'mapping:' + m.productId);
+            const reflected = await tx.inventoryReservation.findMany({
+              where: { productId: m.productId, state: 'reflected' },
+            });
+            for (const r of reflected) {
+              await tx.inventoryReservation.update({
+                where: { id: r.id },
+                data: { state: 'held' },
+              });
+              await inventoryException(
+                tx,
+                `settlement:${r.orderId}:${m.productId}`,
+                'reflection_unverified',
+                'A new inventory generation requires refreshed allocation evidence. The portal commitment is retained.',
+                m.productId,
+                r.orderId,
+              );
+            }
+
             const held = await tx.inventoryReservation.aggregate({
               where: {
                 productId: m.productId,
@@ -221,7 +262,9 @@ export async function performInventorySync(
           data: {
             lastSuccessAt: new Date(),
             authFailed: false,
-            nextSyncAt: new Date(Date.now() + cfg.pollSeconds * 1000),
+            ...(run.productIds.length
+              ? {}
+              : { nextSyncAt: new Date(Date.now() + cfg.pollSeconds * 1000) }),
           },
         });
         await resolveInventoryException(tx, 'sync');
@@ -240,10 +283,24 @@ export async function performInventorySync(
       ? 'ShipStation inventory credentials or permissions need attention.'
       : 'Inventory sync did not complete; last verified quantities were retained.';
     await db.$transaction(async (tx) => {
+      await lockInventoryConfig(tx);
+      const active = await tx.inventorySyncRun.findUniqueOrThrow({
+        where: { id },
+      });
+      if (active.status !== 'running' || active.attempts !== run.attempts)
+        return;
+      const current = await connection(tx);
+      if (current.version !== cfg.version) {
+        await tx.inventorySyncRun.update({
+          where: { id },
+          data: { status: 'superseded', completedAt: new Date() },
+        });
+        return;
+      }
       await tx.inventorySyncRun.update({
         where: { id },
         data: {
-          status: auth || run.attempts >= 7 ? 'failed' : 'pending',
+          status: auth || run.attempts >= 8 ? 'failed' : 'pending',
           lastError: message,
           nextAttemptAt: new Date(
             Date.now() + delay * 1000 + Math.floor(Math.random() * 5000),
@@ -266,18 +323,26 @@ export async function performInventorySync(
     return;
   }
   // Recheck after promotion in separate order-first transactions to preserve lock order.
-  const waiting = await db.order.findMany({
-    where: {
-      inventoryState: 'awaiting_stock',
-      items: { some: { productId: { in: mappings.map((m) => m.productId) } } },
-    },
-    select: { id: true },
-    orderBy: { createdAt: 'asc' },
-    take: 100,
-  });
-  for (const order of waiting) {
-    await checkpoint();
-    await db.$transaction((tx) => syncOrderInventory(tx, order.id));
+  let cursor: string | undefined;
+  for (;;) {
+    const waiting = await db.order.findMany({
+      where: {
+        inventoryState: 'awaiting_stock',
+        items: {
+          some: { productId: { in: mappings.map((m) => m.productId) } },
+        },
+        ...(cursor ? { id: { gt: cursor } } : {}),
+      },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: 100,
+    });
+    if (!waiting.length) break;
+    for (const order of waiting) {
+      await checkpoint();
+      await db.$transaction((tx) => syncOrderInventory(tx, order.id));
+    }
+    cursor = waiting[waiting.length - 1]!.id;
   }
 }
 export async function sweepStaleInventory(db: PrismaClient) {
@@ -343,10 +408,18 @@ export function startInventoryWorker(
           where: { status: 'running' },
           data: { status: 'pending' },
         });
+        await guarded.inventorySyncRun.updateMany({
+          where: { status: 'pending', configVersion: { not: cfg.version } },
+          data: { status: 'superseded', completedAt: new Date() },
+        });
         if (
           cfg.nextSyncAt <= new Date() &&
           !(await guarded.inventorySyncRun.count({
-            where: { status: { in: ['pending', 'running'] } },
+            where: {
+              status: { in: ['pending', 'running'] },
+              configVersion: cfg.version,
+              productIds: { isEmpty: true },
+            },
           }))
         )
           await enqueueInventorySync(guarded, 'scheduled');

@@ -32,6 +32,7 @@ const Balance = z
     on_hand: count,
     available: count,
     inventory_location_id: identifier.nullable().optional(),
+    inventory_warehouse_id: identifier.nullish(),
   })
   .refine((r) => r.available <= r.on_hand);
 export interface ProviderProduct {
@@ -315,8 +316,24 @@ export class ShipStationInventoryClient {
       group_by: 'location',
     });
     const seen = new Set<string>();
+    const representations = new Map<string, boolean>();
     return rows.map((raw) => {
       const r = Balance.parse(raw);
+      if (r.inventory_warehouse_id && r.inventory_warehouse_id !== warehouseId)
+        throw new InventoryProviderError(
+          'provider_invalid',
+          'Inventory warehouse mismatch',
+        );
+      const aggregate = r.inventory_location_id == null;
+      if (
+        representations.has(r.sku) &&
+        representations.get(r.sku) !== aggregate
+      )
+        throw new InventoryProviderError(
+          'provider_invalid',
+          'Mixed inventory representations',
+        );
+      representations.set(r.sku, aggregate);
       const key = JSON.stringify([r.sku, r.inventory_location_id ?? null]);
       if (seen.has(key))
         throw new InventoryProviderError(
@@ -337,6 +354,7 @@ export class ShipStationInventoryClient {
     const rows = await this.all('/shipments', 'shipments', {
       shipment_number: externalId,
     });
+    const shipmentIds = new Set<string>();
     return rows.map((raw) => {
       const r = z
         .object({
@@ -355,6 +373,12 @@ export class ShipStationInventoryClient {
           ),
         })
         .parse(raw);
+      if (shipmentIds.has(r.shipment_id))
+        throw new InventoryProviderError(
+          'provider_invalid',
+          'Duplicate shipment identity',
+        );
+      shipmentIds.add(r.shipment_id);
       return {
         id: r.shipment_id,
         externalId: r.external_shipment_id ?? null,

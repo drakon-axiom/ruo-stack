@@ -39,15 +39,14 @@ export async function remapStoreOrder(
   const items=sourceLines.map(({product_id,qty})=>({product_id,qty}));
 
   // Re-price + re-box + re-reserve the resolved items (when any resolved).
-  if (items.length > 0) await applyOrderEdit(prisma, order, { items }, { type: 'admin', id: adminId, ip }, sourceLines);
+  if (items.length > 0) await applyOrderEdit(prisma, order, { items }, { type: 'admin', id: adminId, ip }, sourceLines, unmatched);
 
   await prisma.$transaction(async (tx) => {
     const current = await tx.order.findUnique({ where: { id: orderId }, select: { blocker: true } });
     // Still-unresolved SKUs keep the order blocked; otherwise keep the funds-based
     // blocker that re-pricing set (none / awaiting_funds).
     const blocker: OrderBlocker = unmatched.length > 0 ? 'needs_mapping' : (current?.blocker ?? 'none');
-    await tx.order.update({ where: { id: orderId }, data: { unmatchedSkus: unmatched, blocker } });
-    await syncOrderInventory(tx,orderId);
+    if(!items.length){await tx.order.update({ where: { id: orderId }, data: { unmatchedSkus: unmatched, blocker } });await syncOrderInventory(tx,orderId);}
     await writeAudit(tx, {
       actorType: 'admin',
       actorId: adminId,

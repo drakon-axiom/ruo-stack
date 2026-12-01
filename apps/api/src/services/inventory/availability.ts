@@ -8,7 +8,13 @@ import { enqueueCoaWriteback } from '../coa-outbox.ts';
 type Tx = Prisma.TransactionClient;
 type Reader = Pick<
   Tx,
-  'inventoryConnection' | 'inventoryMapping' | 'inventoryReservation'
+  | 'inventoryConnection'
+  | 'inventoryMapping'
+  | 'inventoryReservation'
+  | 'catalogProduct'
+  | 'productLot'
+  | 'orderLotAllocation'
+  | 'order'
 >;
 export async function inventoryAvailability(
   db: Reader,
@@ -17,29 +23,84 @@ export async function inventoryAvailability(
 ): Promise<Map<string, InventoryAvailability>> {
   const result = new Map<string, InventoryAvailability>();
   if (!ids.length) return result;
-  const [cfg, mappings, reservations] = await Promise.all([
-    db.inventoryConnection.findUnique({ where: { id: 'shipstation' } }),
-    db.inventoryMapping.findMany({ where: { productId: { in: ids } } }),
-    db.inventoryReservation.groupBy({
-      by: ['productId'],
-      where: {
-        productId: { in: ids },
-        state: { in: ['held', 'settlement_pending'] },
-        ...(excludeOrderId ? { orderId: { not: excludeOrderId } } : {}),
-      },
-      _sum: { qty: true },
-    }),
-  ]);
-  const held = new Map(reservations.map((r) => [r.productId, r._sum.qty ?? 0]));
+  const [cfg, mappings, reservations, products, lots, exceptions] =
+    await Promise.all([
+      db.inventoryConnection.findUnique({ where: { id: 'shipstation' } }),
+      db.inventoryMapping.findMany({ where: { productId: { in: ids } } }),
+      db.inventoryReservation.findMany({
+        where: {
+          productId: { in: ids },
+          state: { in: ['held', 'settlement_pending', 'reflected'] },
+        },
+      }),
+      db.catalogProduct.findMany({
+        where: { id: { in: ids } },
+        select: {
+          id: true,
+          status: true,
+          isPublished: true,
+          archived: true,
+          lotTracking: true,
+        },
+      }),
+      db.productLot.findMany({
+        where: {
+          productId: { in: ids },
+          state: 'released',
+          OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+          coaRevision: { status: { in: ['reviewed', 'published'] } },
+        },
+      }),
+      db.order.findMany({
+        where: {
+          traceabilityStatus: 'exception',
+          traceabilityItems: { some: { productId: { in: ids } } },
+        },
+        select: { traceabilityItems: { select: { productId: true } } },
+      }),
+    ]);
+  const allocations = await db.orderLotAllocation.findMany({
+    where: { lotId: { in: lots.map((l) => l.id) }, state: 'reserved' },
+    select: { lotId: true, orderId: true, qty: true },
+  });
+  const blocked = new Set(
+    exceptions.flatMap((o) => o.traceabilityItems.map((i) => i.productId)),
+  );
   for (const m of mappings) {
-    const pending = held.get(m.productId) ?? 0;
+    const own = reservations.filter(
+      (r) => r.productId === m.productId && r.orderId === excludeOrderId,
+    );
+    const pendingRows = reservations.filter(
+      (r) =>
+        r.productId === m.productId &&
+        r.orderId !== excludeOrderId &&
+        !(
+          r.state === 'reflected' &&
+          r.snapshotId &&
+          r.snapshotId === m.snapshotId
+        ),
+    );
+    const pending = pendingRows.reduce((sum, r) => sum + r.qty, 0);
+    const ownReflected = own
+      .filter(
+        (r) =>
+          r.state === 'reflected' &&
+          r.snapshotId &&
+          r.snapshotId === m.snapshotId,
+      )
+      .reduce((sum, r) => sum + r.qty, 0);
     let state: InventoryAvailability['state'] = 'current',
       reason: string | null = null;
     if (!m.enabled) state = 'shadow';
     else if (m.paused || !cfg?.enabled) {
       state = 'paused';
       reason = 'Inventory sales are paused';
-    } else if (m.issue || m.available === null || !m.observedAt) {
+    } else if (
+      m.issue ||
+      !m.unitConfirmed ||
+      m.available === null ||
+      !m.observedAt
+    ) {
       state = 'unknown';
       reason = 'Inventory has not been verified';
     } else if (
@@ -49,15 +110,57 @@ export async function inventoryAvailability(
       state = 'stale';
       reason = 'Inventory verification is overdue';
     }
+    let available =
+      state === 'current' && m.available !== null
+        ? Math.max(0, m.available - pending + ownReflected)
+        : null;
+    const product = products.find((p) => p.id === m.productId);
+    if (available !== null) {
+      if (
+        !product ||
+        product.status !== 'in_stock' ||
+        !product.isPublished ||
+        product.archived
+      ) {
+        available = 0;
+        reason = 'Product is not currently available for sale';
+      } else if (product.lotTracking) {
+        const productLots = lots.filter((l) => l.productId === m.productId);
+        const lotIds = new Set(productLots.map((l) => l.id));
+        const assigned = allocations.filter((a) => lotIds.has(a.lotId));
+        const ownAllocated = assigned
+          .filter((a) => a.orderId === excludeOrderId)
+          .reduce((sum, a) => sum + a.qty, 0);
+        const pendingUnallocated = pendingRows.reduce(
+          (sum, r) =>
+            sum +
+            Math.max(
+              0,
+              r.qty -
+                assigned
+                  .filter((a) => a.orderId === r.orderId)
+                  .reduce((n, a) => n + a.qty, 0),
+            ),
+          0,
+        );
+        const lotAvailable = blocked.has(m.productId)
+          ? 0
+          : Math.max(
+              0,
+              productLots.reduce((sum, l) => sum + l.onHand - l.reserved, 0) +
+                ownAllocated -
+                pendingUnallocated,
+            );
+        available = Math.min(available, lotAvailable);
+        if (!available) reason = 'No eligible lot quantity is available';
+      }
+    }
     result.set(m.productId, {
       managed: m.enabled,
       onHand: m.onHand,
       providerAvailable: m.available,
       pendingCommitments: pending,
-      availableToOrder:
-        state === 'current' && m.available !== null
-          ? Math.max(0, m.available - pending)
-          : null,
+      availableToOrder: available,
       observedAt: m.observedAt?.toISOString() ?? null,
       state,
       reason,
@@ -72,8 +175,8 @@ export async function syncOrderInventory(
   orderId: string,
   mode: 'hold' | 'reject' = 'hold',
 ): Promise<string> {
-  const order = await lockOrder(tx, orderId);
-  const old = await tx.inventoryReservation.findMany({ where: { orderId } });
+  let order = await lockOrder(tx, orderId);
+  let old = await tx.inventoryReservation.findMany({ where: { orderId } });
   const ids = [
     ...new Set([
       ...order.items.map((i) => i.productId),
@@ -81,6 +184,8 @@ export async function syncOrderInventory(
     ]),
   ];
   await lockProducts(tx, ids);
+  order = await lockOrder(tx, orderId);
+  old = await tx.inventoryReservation.findMany({ where: { orderId } });
   const mappings = await tx.inventoryMapping.findMany({
     where: { productId: { in: ids }, enabled: true },
   });
@@ -94,9 +199,12 @@ export async function syncOrderInventory(
   let state = 'ready';
   if (terminal) {
     const pending = order.status !== 'cancelled' || !!order.exportedAt;
+    await resolveInventoryException(tx, 'order:' + orderId);
     let unsettled = false;
     for (const [productId, qty] of totals) {
       const previous = old.find((r) => r.productId === productId);
+      const activatedAt = mapped.get(productId)?.activatedAt;
+      if (!previous && activatedAt && order.createdAt < activatedAt) continue;
       // An operator-settled terminal order stays settled across repeated callbacks.
       if (previous?.state === 'released' && previous.evidence !== null)
         continue;
@@ -119,6 +227,20 @@ export async function syncOrderInventory(
       }
     }
     state = unsettled ? 'settlement_pending' : 'released';
+  } else if (
+    (
+      await tx.inventoryException.findUnique({
+        where: { key: 'shipment-review:' + orderId },
+      })
+    )?.status === 'open'
+  ) {
+    state = 'shipment_review';
+    for (const [productId, qty] of totals)
+      await tx.inventoryReservation.upsert({
+        where: { orderId_productId: { orderId, productId } },
+        create: { orderId, productId, qty, state: 'settlement_pending' },
+        update: { state: 'settlement_pending' },
+      });
   } else if (order.blocker !== 'none') {
     if (!order.exportedAt)
       await tx.inventoryReservation.updateMany({
@@ -134,10 +256,7 @@ export async function syncOrderInventory(
       return (
         !a ||
         a.availableToOrder === null ||
-        a.availableToOrder +
-          (old.find((r) => r.productId === id && r.state === 'reflected')
-            ?.qty ?? 0) <
-          qty ||
+        a.availableToOrder < qty ||
         p.status !== 'in_stock' ||
         !p.isPublished ||
         p.archived
@@ -190,7 +309,9 @@ export async function syncOrderInventory(
               (r) =>
                 r.productId === productId &&
                 r.qty === qty &&
-                r.state === 'reflected',
+                r.state === 'reflected' &&
+                !!r.snapshotId &&
+                r.snapshotId === m.snapshotId,
             )
               ? 'reflected'
               : 'held',
@@ -201,10 +322,11 @@ export async function syncOrderInventory(
       await resolveInventoryException(tx, 'order:' + orderId);
     }
   }
-  await tx.order.update({
-    where: { id: orderId },
-    data: { inventoryState: state },
-  });
+  if (order.inventoryState !== state)
+    await tx.order.update({
+      where: { id: orderId },
+      data: { inventoryState: state },
+    });
   for (const item of order.items) {
     const m = mapped.get(item.productId);
     if (!order.exportedAt)

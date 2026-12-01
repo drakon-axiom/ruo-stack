@@ -43,3 +43,17 @@ Unreferenced detailed balances are retained 30 days, run summaries 90 days. Refe
 Rollback pauses synchronization/new commitments on managed products and disables further activation. Preserve all reservation/evidence records. Do not delete migrations, convert unknown to zero, or silently revert managed products to unlimited ordering. Use a verified production backup for disaster recovery, not normal rollback.
 
 Live read-only validation on 2026-11-30 confirmed the approved warehouse, product list/detail schemas, and 389 scoped inventory rows. No stock adjustments, labels, customer messages, or product imports were issued by this check.
+
+## Review safeguards and current limits
+
+- Confirmation is bound to the exact inspected shipment data and inventory generation. New snapshots invalidate prior reflection evidence and conservatively restore the local hold until reviewed again.
+- Duplicate shipment IDs, repeated SKUs across shipment lines, and ambiguous split/merged evidence cannot release commitments. These cases need warehouse reconciliation and verified source-specific evidence; do not clear them by changing portal quantities.
+- Managed shipment callbacks without complete remote quantity evidence enter **Shipment review**. They do not mark the entire order shipped, consume all lots, or capture the full wallet charge. Fulfillment's manual action requires explicit all-quantities-shipped confirmation to resolve that review; inventory settlement remains a separate evidence check.
+- Every product has **Review commitments**, including normally exported orders and product-level discrepancies without an order exception.
+- Correcting units or provider identity pauses an active mapping. Verify the new units, synchronize, and explicitly approve resumption. Activation requires a configured remote store identity.
+- Global pause is local and queues storefront withdrawal even when ShipStation is unavailable. Detailed provider histories remain private.
+- Export-read bookkeeping preserves the original export-window timestamp. Actual stock-readiness changes outside an export update the timestamp so ShipStation can discover them.
+
+Implementation decisions: this repository continues to use Prisma migrations, verified on disposable PostgreSQL; the production backup archive is validated but has not been restored as a rehearsal. Per-product activation and automatic allocation semantics require a live pilot. Quotes are advisory and edits validate stock transactionally at save, so a quote or browser input is not a reservation. Request pacing is shared within an API process; cross-process bursts may still encounter provider throttling and delay synchronization. Conservative generation-specific settlement can temporarily understate availability.
+
+Deferred minor UI refinements from the independent review: import preview may classify a conflict differently than the authoritative apply result; reopened incidents retain the previous kind/reason; quote warnings returned by the API are not displayed in the order drawer. Server-side import and order validation remain authoritative.

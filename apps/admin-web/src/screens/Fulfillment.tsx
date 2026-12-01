@@ -180,6 +180,7 @@ export function Fulfillment() {
 // Manual mark-shipped failsafe — no label buying; records tracking + captures wallet.
 function ShipModal({ order, onClose, onShipped }: { order: Order; onClose: () => void; onShipped: () => void }) {
   const [tracking, setTracking] = useState('');
+  const [complete,setComplete]=useState(false);
   const [carrier, setCarrier] = useState('USPS');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -188,7 +189,7 @@ function ShipModal({ order, onClose, onShipped }: { order: Order; onClose: () =>
     setErr('');
     setBusy(true);
     try {
-      await api(`/api/admin/orders/${order.id}/ship`, { method: 'POST', body: { tracking_number: tracking, carrier } });
+      await api(`/api/admin/orders/${order.id}/ship`, { method: 'POST', body: { tracking_number: tracking, carrier,complete_shipment_confirmed:complete } });
       onShipped();
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : 'Ship failed');
@@ -216,9 +217,10 @@ function ShipModal({ order, onClose, onShipped }: { order: Order; onClose: () =>
         <Field label="Tracking number">
           <Input value={tracking} onChange={(e) => setTracking(e.target.value)} placeholder="e.g. 9400 1000 0000 0000 0000 00" />
         </Field>
+        <label className="mt-3 block text-sm"><input type="checkbox" checked={complete} onChange={e=>setComplete(e.target.checked)}/> I verified that all order quantities have shipped.</label>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button disabled={!tracking} loading={busy} onClick={ship}>Capture & ship</Button>
+          <Button disabled={!tracking||(order.inventory_state==='shipment_review'&&!complete)} loading={busy} onClick={ship}>Capture & ship</Button>
         </div>
       </Card>
     </div>

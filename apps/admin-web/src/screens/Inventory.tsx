@@ -1,3 +1,4 @@
+import { InventoryCommitments } from './inventory/InventoryCommitments.js';
 import { useCallback, useEffect, useState, useRef } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, Input, PageHeader } from '@ruostack/ui';
@@ -371,6 +372,12 @@ export function Inventory() {
                     </a>
                   </div>
                 )}
+                {writable && (
+                  <InventoryCommitments
+                    productId={m.productId}
+                    onSaved={() => void load()}
+                  />
+                )}
               </article>
             ))}
             {!rows.length && (
@@ -440,7 +447,11 @@ export function Inventory() {
                   Confirm units and save mapping
                 </Button>
                 <Button
-                  disabled={busy || reason.trim().length < 5 || editing.enabled}
+                  disabled={
+                    busy ||
+                    reason.trim().length < 5 ||
+                    (editing.enabled && !editing.paused)
+                  }
                   onClick={async () => {
                     if (
                       await perform(

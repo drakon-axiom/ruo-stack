@@ -1,6 +1,6 @@
 import {syncOrderInventory} from './inventory/availability.ts';
 import { randomUUID } from 'node:crypto';
-import { lockOrder, releaseLotReservations } from './lot-inventory.ts';
+import { lockOrder, lockProducts, releaseLotReservations } from './lot-inventory.ts';
 import type { Prisma, PrismaClient } from '@ruostack/db';
 import { AUDIT_ACTIONS, type OrderEdit, wholesaleFieldFor } from '@ruostack/shared';
 import { writeAudit } from '../audit.ts';
@@ -32,6 +32,7 @@ export async function applyOrderEdit(
   edit: OrderEdit,
   actor: Actor,
   sourceLines?: {product_id:string;qty:number;wooLineId:string|null}[],
+  unmatchedOverride?:string[],
 ): Promise<OrderWithItems> {
   if (order.status === 'shipped' || order.status === 'delivered') {
     throw Conflict('already_shipped', 'A shipped order can no longer be edited');
@@ -63,7 +64,7 @@ export async function applyOrderEdit(
     if(original){if(usedSourceIds.has(original.id))throw BadRequest('duplicate_line','Order line identity reused');usedSourceIds.add(original.id);}
     if(order.source==='woocommerce'&&!sourceLines&&!original&&candidates.length>1)throw BadRequest('line_identity','Choose an explicit order item ID for duplicate SKU lines');
     const wooLineId='wooLineId' in i?i.wooLineId:original?.productId===i.product_id?original.wooLineId:null;
-    return { productId: i.product_id, qty: i.qty, unitWholesaleCents: p[wf], fulfillmentSku:original?.fulfillmentSku, sellingUnit:original?.sellingUnit, wooLineId };
+    return { productId: i.product_id, qty: i.qty, unitWholesaleCents: p[wf], fulfillmentSku:original?.productId===i.product_id?original.fulfillmentSku:undefined, sellingUnit:original?.productId===i.product_id?original.sellingUnit:undefined, wooLineId };
   });
   const wholesaleTotal = lines.reduce((s, l) => s + l.unitWholesaleCents * l.qty, 0);
 
@@ -102,6 +103,14 @@ export async function applyOrderEdit(
     await lockBrandWallet(tx, order.brandId);
     const current = await lockOrder(tx, order.id);
     if (!['ready_for_fulfillment','processing'].includes(current.status)) throw BadRequest('not_editable','Order can no longer be edited');
+    const productIds=[...new Set([...current.items.map(i=>i.productId),...lines.map(i=>i.productId)])];await lockProducts(tx,productIds);
+    if(current.exportedAt&&await tx.inventoryMapping.count({where:{productId:{in:productIds},enabled:true}})){
+      const totals=(rows:{productId:string;qty:number}[])=>{const result=new Map<string,number>();for(const r of rows)result.set(r.productId,(result.get(r.productId)??0)+r.qty);return result;};
+      const old=totals(current.items),next=totals(lines);
+      if(old.size!==next.size||[...old].some(([id,qty])=>next.get(id)!==qty))throw Conflict('exported_inventory_edit','Reconcile the exported order before changing products or quantities');
+      for(const line of lines){const original=current.items.find(i=>i.productId===line.productId);line.fulfillmentSku=original?.fulfillmentSku??original?.product.canonicalSku;line.sellingUnit=original?.sellingUnit??original?.product.sellingUnit;}
+    }
+
     // Blocker precedence (same as intake): address > unmapped SKUs > funds. An
     // edit must NOT clear a needs_address / needs_mapping order just because funds
     // now cover it — unmatchedSkus persist on the order until it's remapped, and
@@ -109,7 +118,7 @@ export async function applyOrderEdit(
     let blocker: 'none' | 'needs_address' | 'needs_mapping' | 'awaiting_funds';
     if (!hasAddress) {
       blocker = 'needs_address';
-    } else if (order.unmatchedSkus.length > 0) {
+    } else if ((unmatchedOverride??current.unmatchedSkus).length > 0) {
       blocker = 'needs_mapping';
     } else {
       const { available } = await getWalletSummary(tx, order.brandId);
@@ -123,6 +132,7 @@ export async function applyOrderEdit(
       where: { id: order.id },
       data: {
         ...recipient,
+        ...(unmatchedOverride?{unmatchedSkus:unmatchedOverride}:{}),
         wholesaleTotalCents: wholesaleTotal,
         shippingTotalCents: shipping,
         walletChargeCents: walletCharge,

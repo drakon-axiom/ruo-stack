@@ -1,3 +1,7 @@
+import {
+  inventoryEvidence,
+  validateShipmentEvidence,
+} from '../services/inventory/evidence.ts';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getClients } from '../clients.ts';
@@ -92,7 +96,7 @@ export async function adminInventoryRoutes(app: FastifyInstance) {
     return configureInventory(
       prisma,
       input,
-      await inventoryClient().warehouses(),
+      input.enabled ? await inventoryClient().warehouses() : [],
       req.admin!.adminUserId,
     );
   });
@@ -184,6 +188,33 @@ export async function adminInventoryRoutes(app: FastifyInstance) {
     const job = await enqueueInventorySync(prisma, 'manual', input.productIds);
     return reply.code(202).send({ jobId: job.id, status: job.status });
   });
+  app.get('/api/admin/inventory/commitments', read, async (req) => {
+    const q = z
+      .object({
+        productId: z.string().uuid(),
+        offset: z.coerce.number().int().min(0).default(0),
+      })
+      .parse(req.query);
+    const where = {
+      productId: q.productId,
+      state: { in: ['held', 'settlement_pending', 'reflected'] },
+    };
+    return {
+      total: await prisma.inventoryReservation.count({ where }),
+      rows: await prisma.inventoryReservation.findMany({
+        where,
+        skip: q.offset,
+        take: 50,
+        orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+        select: {
+          orderId: true,
+          qty: true,
+          state: true,
+          order: { select: { status: true } },
+        },
+      }),
+    };
+  });
   app.get('/api/admin/inventory/exceptions', read, async (req) => {
     const q = z
       .object({
@@ -231,7 +262,16 @@ export async function adminInventoryRoutes(app: FastifyInstance) {
       if (m.version !== b.version)
         throw Conflict('mapping_version', 'Mapping changed; reload');
       const cfg = await connection(tx);
-      const changesIdentity = !!remote || b.unitLabel !== undefined;
+      const product = await tx.catalogProduct.findUniqueOrThrow({
+        where: { id },
+      });
+      const changesIdentity =
+        (!!remote &&
+          (remote.id !== m.externalProductId ||
+            remote.sku !== m.externalSku)) ||
+        (b.unitLabel !== undefined && b.unitLabel !== product.sellingUnit) ||
+        (b.unitContents !== undefined &&
+          b.unitContents !== (product.unitContents ?? ''));
       if (changesIdentity || b.activate) {
         if (
           (await tx.order.count({
@@ -265,6 +305,7 @@ export async function adminInventoryRoutes(app: FastifyInstance) {
           );
         if (
           !cfg.enabled ||
+          !cfg.remoteStoreId ||
           !m.unitConfirmed ||
           m.issue ||
           !m.observedAt ||
@@ -287,6 +328,11 @@ export async function adminInventoryRoutes(app: FastifyInstance) {
             );
         }
       }
+      if (b.paused === false && !b.activate && (!m.unitConfirmed || m.issue))
+        throw Conflict(
+          'activation_not_ready',
+          'Verify corrected units and synchronize before resuming',
+        );
       const result = await tx.inventoryMapping.update({
         where: { productId: id },
         data: {
@@ -295,6 +341,7 @@ export async function adminInventoryRoutes(app: FastifyInstance) {
           ...(b.activate
             ? {
                 enabled: true,
+                paused: false,
                 activatedAt: new Date(),
                 activationReason: b.reason,
               }
@@ -309,6 +356,8 @@ export async function adminInventoryRoutes(app: FastifyInstance) {
                 onHand: null,
                 available: null,
                 issue: 'mapping_changed',
+                paused: m.enabled,
+                unitConfirmed: b.unitConfirmed === true,
               }
             : {}),
         },
@@ -344,13 +393,21 @@ export async function adminInventoryRoutes(app: FastifyInstance) {
   app.get('/api/admin/inventory/orders/:id/evidence', write, async (req) => {
     const { id } = params.parse(req.params);
     const shipments = await inventoryClient().shipments(id);
-    return { shipments };
+    return prisma.$transaction(async (tx) => {
+      const order = await lockOrder(tx, id);
+      await lockProducts(
+        tx,
+        order.items.map((i) => i.productId),
+      );
+      return inventoryEvidence(tx, id, shipments);
+    });
   });
   app.post('/api/admin/inventory/orders/:id/reconcile', write, async (req) => {
     const { id } = params.parse(req.params);
     const b = z
       .object({
         snapshotIds: z.array(z.string().uuid()).min(1),
+        evidenceHash: z.string().regex(/^[a-f0-9]{64}$/),
         inventoryEffectConfirmed: z.literal(true),
         reason: z.string().trim().min(10).max(1000),
       })
@@ -362,6 +419,13 @@ export async function adminInventoryRoutes(app: FastifyInstance) {
         tx,
         order.items.map((i) => i.productId),
       );
+      validateShipmentEvidence(shipments);
+      const inspected = await inventoryEvidence(tx, id, shipments);
+      if (inspected.evidenceHash !== b.evidenceHash)
+        throw Conflict(
+          'evidence_changed',
+          'Source evidence or inventory changed; inspect it again before confirming',
+        );
       const cfg = await connection(tx);
       if (
         !cfg.remoteStoreId ||
@@ -440,6 +504,7 @@ export async function adminInventoryRoutes(app: FastifyInstance) {
           where: { id: r.id },
           data: {
             state: terminal ? 'released' : 'reflected',
+            snapshotId: m.snapshotId,
             evidence: {
               shipmentIds: shipments.map((s) => s.id),
               snapshotId: m.snapshotId,

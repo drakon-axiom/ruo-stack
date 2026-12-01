@@ -1,3 +1,4 @@
+import {reviewShipmentNotification} from '../services/inventory/shipment-review.ts';
 import {syncOrderInventory} from '../services/inventory/availability.ts';
 import {prepareShipstationExport} from '../services/shipstation-export.ts';
 import { enqueueCoaWriteback } from '../services/coa-outbox.ts';
@@ -93,7 +94,7 @@ export async function shipstationCustomStoreRoutes(app: FastifyInstance): Promis
     const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
     const candidates = await prisma.order.findMany({
       where,
-      orderBy: { updatedAt: 'asc' },
+      orderBy: [{ updatedAt: 'asc' },{id:'asc'}],
       skip: (q.page - 1) * PAGE_SIZE,
       take: PAGE_SIZE,
       include: { brand: { select: { brandName: true } }, items: { include: { product: true } } },
@@ -151,6 +152,8 @@ export async function shipstationCustomStoreRoutes(app: FastifyInstance): Promis
       }
       return reply.code(200).send('ok');
     }
+
+    if(!await reviewShipmentNotification(prisma,order.id))return reply.code(200).send('shipment recorded for reconciliation');
 
     const { available } = await getWalletSummary(prisma, order.brandId);
     const reservedSelf = order.blocker === 'none' ? order.walletChargeCents : 0;

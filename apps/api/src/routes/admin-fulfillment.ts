@@ -1,3 +1,5 @@
+import {lockOrder} from '../services/lot-inventory.ts';
+import {resolveInventoryException} from '../services/inventory/exceptions.ts';
 import {syncOrderInventory} from '../services/inventory/availability.ts';
 import { enqueueCoaWriteback } from '../services/coa-outbox.ts';
 import { consumeConfirmedOrderLots } from '../services/order-lots.ts';
@@ -7,7 +9,7 @@ import { AUDIT_ACTIONS, OrderEditSchema, OrderShipSchema } from '@ruostack/share
 import { getClients } from '../clients.ts';
 import { writeAudit } from '../audit.ts';
 import { requireAdmin } from '../middleware/guards.ts';
-import { captureOrder, getWalletSummary } from '../services/wallet.ts';
+import { captureOrder, getWalletSummary, lockBrandWallet } from '../services/wallet.ts';
 import { applyOrderEdit } from '../services/order-edit.ts';
 import { onOrderShipped } from '../hooks/order-shipped.ts';
 import { BadRequest, Conflict, NotFound } from '../errors.ts';
@@ -153,6 +155,15 @@ export async function adminFulfillmentRoutes(app: FastifyInstance): Promise<void
 
     const carrier = body.carrier ?? order.shippingCarrier ?? 'USPS';
     const shipped = await prisma.$transaction(async (tx) => {
+      await lockBrandWallet(tx,order.brandId);const locked=await lockOrder(tx,id);
+      if(!['ready_for_fulfillment','processing'].includes(locked.status))throw Conflict('not_shippable','Order can no longer be shipped');
+      if(!['none','awaiting_funds'].includes(locked.blocker))throw Conflict('order_blocked','Resolve address and mapping blockers before shipping');
+      const funds=await getWalletSummary(tx,locked.brandId);if(funds.available+(locked.blocker==='none'?locked.walletChargeCents:0)<locked.walletChargeCents)throw Conflict('insufficient_funds','Wallet cannot cover this order');
+      if(locked.blocker==='awaiting_funds')await tx.order.update({where:{id},data:{blocker:'none'}});
+      if((await tx.inventoryException.findUnique({where:{key:'shipment-review:'+id}}))?.status==='open'){
+        if(!body.complete_shipment_confirmed)throw Conflict('shipment_confirmation','Confirm that all order quantities shipped before completing this order');
+        await resolveInventoryException(tx,'shipment-review:'+id);
+      }
       const inventoryState=await syncOrderInventory(tx,id,'reject');
       if(!['unmanaged','ready'].includes(inventoryState))throw Conflict('inventory_not_ready','Resolve inventory and order blockers before shipping');
       await consumeConfirmedOrderLots(tx,id,`manual-ship:${id}`);

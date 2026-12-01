@@ -2,7 +2,7 @@
 
 > For agentic workers: Use `superpowers:executing-plans` to implement this plan task by task. Complete focused regression tests and reviewable commits before advancing. Do not activate production inventory enforcement until the validation gates below pass.
 
-**Status:** Implementation handoff; no implementation performed by writing this document.
+**Status:** Implemented in preview mode; independent review fixes and release verification completed. Product activation remains gated on SKU/unit mapping and the controlled allocation pilot. See `docs/operations/shipstation-inventory.md` and the dated migration report.
 **Date:** 2026-11-30
 **Goal:** Import or link exact ShipStation SKUs, synchronize actual quantities automatically and manually, display available-to-order stock, and enforce availability throughout portal ordering.
 **Architecture:** ShipStation owns physical inventory. RUOStack stores validated snapshots, external SKU mappings, and local order reservations. One availability service feeds catalog displays, ordering, fulfillment, and storefront availability.

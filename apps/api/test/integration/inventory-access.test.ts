@@ -3,16 +3,20 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { getPrisma } from '@ruostack/db';
 import { buildApp } from '../../src/app.ts';
 import { signAdminAccessToken } from '../../src/auth/admin-jwt.ts';
+import { lotFixture } from '../helpers/lot-fixture.ts';
 import { inventoryException } from '../../src/services/inventory/sync.ts';
 const db = getPrisma();
 describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
   'inventory authorization and notifications',
   () => {
-    let app: Awaited<ReturnType<typeof buildApp>>, ops: string, support: string;
+    let app: Awaited<ReturnType<typeof buildApp>>,
+      ops: string,
+      support: string,
+      superAdmin: string;
     beforeAll(async () => {
       app = await buildApp();
       await app.ready();
-      async function token(role: 'operations' | 'support') {
+      async function token(role: 'operations' | 'support' | 'super_admin') {
         const a = await db.adminUser.create({
           data: {
             email: randomUUID() + '@test.local',
@@ -34,6 +38,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
       }
       ops = await token('operations');
       support = await token('support');
+      superAdmin = await token('super_admin');
     });
     afterAll(async () => {
       await app.close();
@@ -94,6 +99,140 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')(
         { ok: boolean }[]
       >`SELECT NOT has_table_privilege('authenticated','inventory_mapping','SELECT') AND relrowsecurity AS ok FROM pg_class WHERE oid='inventory_mapping'::regclass`;
       expect(result[0]?.ok).toBe(true);
+    });
+    it('pauses locally when no provider credential is available', async () => {
+      const cfg = await db.inventoryConnection.upsert({
+        where: { id: 'shipstation' },
+        create: { enabled: true, warehouseIds: ['se-249391'] },
+        update: { enabled: true, warehouseIds: ['se-249391'] },
+      });
+      const r = await app.inject({
+        url: '/api/admin/inventory/settings',
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + superAdmin },
+        payload: {
+          version: cfg.version,
+          enabled: false,
+          warehouseIds: cfg.warehouseIds,
+          remoteStoreId: cfg.remoteStoreId,
+        },
+      });
+      expect(r.statusCode).toBe(200);
+      expect(
+        (
+          await db.inventoryConnection.findUniqueOrThrow({
+            where: { id: 'shipstation' },
+          })
+        ).enabled,
+      ).toBe(false);
+    });
+    it('invalidates unit approval and pauses an active mapping on correction', async () => {
+      const f = await lotFixture();
+      await db.catalogProduct.update({
+        where: { id: f.p.id },
+        data: { lotTracking: false },
+      });
+      await db.inventoryMapping.create({
+        data: {
+          productId: f.p.id,
+          externalProductId: randomUUID(),
+          externalSku: f.p.canonicalSku,
+          enabled: true,
+          unitConfirmed: true,
+          onHand: 10,
+          available: 10,
+          observedAt: new Date(),
+        },
+      });
+      const r = await app.inject({
+        url: '/api/admin/inventory/mappings/' + f.p.id,
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + ops },
+        payload: {
+          version: 0,
+          unitLabel: 'kit',
+          reason: 'Correct selling unit',
+        },
+      });
+      expect(r.statusCode).toBe(200);
+      expect(r.json()).toMatchObject({
+        enabled: true,
+        paused: true,
+        unitConfirmed: false,
+      });
+    });
+    it('requires a settlement store identity before activation', async () => {
+      const f = await lotFixture();
+      await db.catalogProduct.update({
+        where: { id: f.p.id },
+        data: { lotTracking: false },
+      });
+      await db.inventoryConnection.update({
+        where: { id: 'shipstation' },
+        data: { enabled: true, remoteStoreId: null },
+      });
+      await db.inventoryMapping.create({
+        data: {
+          productId: f.p.id,
+          externalProductId: randomUUID(),
+          externalSku: f.p.canonicalSku,
+          unitConfirmed: true,
+          onHand: 10,
+          available: 10,
+          observedAt: new Date(),
+          snapshotId: randomUUID(),
+        },
+      });
+      const r = await app.inject({
+        url: '/api/admin/inventory/mappings/' + f.p.id,
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + ops },
+        payload: {
+          version: 0,
+          activate: true,
+          reason: 'Opening reconciliation verified',
+        },
+      });
+      expect(r.statusCode).toBe(409);
+    });
+
+    it('ships a managed order after funds become sufficient', async () => {
+      const f = await lotFixture();
+      await db.catalogProduct.update({
+        where: { id: f.p.id },
+        data: { lotTracking: false },
+      });
+      await db.inventoryConnection.update({
+        where: { id: 'shipstation' },
+        data: { enabled: true },
+      });
+      await db.inventoryMapping.create({
+        data: {
+          productId: f.p.id,
+          externalProductId: randomUUID(),
+          externalSku: f.p.canonicalSku,
+          enabled: true,
+          unitConfirmed: true,
+          onHand: 10,
+          available: 10,
+          observedAt: new Date(),
+        },
+      });
+      const o = await f.order(1);
+      await db.order.update({
+        where: { id: o.id },
+        data: { blocker: 'awaiting_funds' },
+      });
+      const r = await app.inject({
+        url: '/api/admin/orders/' + o.id + '/ship',
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + ops },
+        payload: { tracking_number: 'TEST-TRACKING' },
+      });
+      expect(r.statusCode).toBe(200);
+      expect(
+        (await db.order.findUniqueOrThrow({ where: { id: o.id } })).status,
+      ).toBe('shipped');
     });
   },
 );

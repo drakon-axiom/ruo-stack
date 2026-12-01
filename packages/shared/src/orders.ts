@@ -31,6 +31,7 @@ export type OrderQuote = z.infer<typeof OrderQuoteSchema>;
 /** Admin ship action. tracking_number is optional — when a ShipStation label is
  * bought, tracking comes from the carrier; provide it only for manual fulfillment. */
 export const OrderShipSchema = z.object({
+  complete_shipment_confirmed:z.boolean().optional(),
   tracking_number: z.string().max(80).optional(),
   carrier: z.string().max(40).optional(),
 });
@@ -73,7 +74,7 @@ export function shipstationStatus(o: { status: string; blocker: string }): 'paid
 }
 
 /** Derived fulfillment state powering the status icon in brand + admin order lists. */
-export type FulfillmentState = 'awaiting_stock' | 'awaiting_funds' | 'ready' | 'exported' | 'shipped' | 'delivered' | 'cancelled';
+export type FulfillmentState = 'shipment_review' | 'awaiting_stock' | 'awaiting_funds' | 'ready' | 'exported' | 'shipped' | 'delivered' | 'cancelled';
 
 export function fulfillmentState(o: {
   status: string;
@@ -85,12 +86,14 @@ export function fulfillmentState(o: {
   if (o.status === 'delivered') return 'delivered';
   if (o.status === 'shipped') return 'shipped';
   if (o.blocker === 'awaiting_funds') return 'awaiting_funds';
+  if (o.inventory_state === 'shipment_review') return 'shipment_review';
   if (o.inventory_state === 'awaiting_stock') return 'awaiting_stock';
   if (o.exported_at) return 'exported';
   return 'ready';
 }
 
 export const FULFILLMENT_META: Record<FulfillmentState, { label: string; icon: string; tone: string }> = {
+  shipment_review:{label:'Shipment review',icon:'⚠',tone:'amber'},
   awaiting_stock: {label:'Awaiting stock',icon:'⚠',tone:'amber'},
   awaiting_funds: { label: 'Awaiting funds', icon: '⚠', tone: 'amber' },
   ready: { label: 'Ready', icon: '🕒', tone: 'slate' },

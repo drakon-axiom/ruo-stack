@@ -10,7 +10,7 @@ export const ReceiveLotSchema=z.object({productId:z.string().uuid(),lotCode:z.st
 export const AllocationSchema=z.object({orderItemId:z.string().uuid(),lotId:z.string().uuid(),qty:Quantity,coaRevisionId:z.string().uuid().optional()});
 export type AllocationInput=z.infer<typeof AllocationSchema>;
 export async function lockOrder(tx:LotTx,id:string){await tx.$queryRaw`SELECT id FROM "order" WHERE id=${id}::uuid FOR UPDATE`;return tx.order.findUniqueOrThrow({where:{id},include:{items:{include:{product:true}}}});}
-export async function lockProducts(tx:LotTx,ids:string[]){for(const id of [...new Set(ids)].sort())await tx.$queryRaw`SELECT id FROM catalog_product WHERE id=${id}::uuid FOR UPDATE`;}
+export async function lockProducts(tx:LotTx,ids:string[]){for(const id of [...new Set(ids)].sort())await tx.$queryRaw`SELECT id FROM catalog_product WHERE id=${id}::uuid FOR NO KEY UPDATE`;}
 export async function operation(tx:LotTx,key:string,input:unknown){
  z.string().min(1).max(200).parse(key);const fingerprint=createHash('sha256').update(JSON.stringify(input)).digest('hex');
  await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`lot:${key}`},0))::text`;

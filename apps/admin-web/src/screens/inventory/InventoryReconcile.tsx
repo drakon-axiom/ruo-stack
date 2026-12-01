@@ -11,6 +11,8 @@ export function InventoryReconcile({
   onSaved: () => void;
 }) {
   const [evidence, setEvidence] = useState<{
+      snapshotIds: string[];
+      evidenceHash: string;
       shipments: {
         id: string;
         status: string;
@@ -38,12 +40,19 @@ export function InventoryReconcile({
               method: 'POST',
               body:
                 action === 'reconcile'
-                  ? { snapshotIds, reason, inventoryEffectConfirmed: confirmed }
+                  ? {
+                      snapshotIds: evidence?.snapshotIds,
+                      evidenceHash: evidence?.evidenceHash,
+                      reason,
+                      inventoryEffectConfirmed: confirmed,
+                    }
                   : {},
             },
       );
-      if (action === 'evidence') setEvidence(r);
-      else onSaved();
+      if (action === 'evidence') {
+        setEvidence(r);
+        setConfirmed(false);
+      } else onSaved();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Action failed');
     } finally {
@@ -106,7 +115,7 @@ export function InventoryReconcile({
               busy ||
               !confirmed ||
               reason.trim().length < 10 ||
-              !snapshotIds.length
+              !evidence.snapshotIds.length
             }
             onClick={() => void run('reconcile')}
           >
