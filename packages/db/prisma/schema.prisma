@@ -1374,6 +1374,8 @@ model CoaSaveUpload {
  sha256 String?
  status String @default("pending")
  cleanedAt DateTime? @map("cleaned_at")
+ cleanupAttempts Int @default(0) @map("cleanup_attempts")
+ nextCleanupAt DateTime? @map("next_cleanup_at")
  intent CoaSaveIntent @relation(fields:[intentId],references:[id],onDelete:Restrict)
  @@map("coa_save_upload")
 }

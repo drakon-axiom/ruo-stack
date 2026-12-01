@@ -179,6 +179,16 @@ export class CoaDocuments {
       });
       if (!found) throw NotFound();
       await lockProducts(tx, [found.document.productId]);
+      if (status === 'published' && !found.publishedAt) {
+        const product = await tx.catalogProduct.findUniqueOrThrow({
+          where: { id: found.document.productId },
+        });
+        if (!product.isPublished)
+          throw Conflict(
+            'draft_product',
+            'Publish the product with reconciled coverage before publishing this report',
+          );
+      }
       const changed = await tx.coaRevision.updateMany({
         where: { id, status: { in: from }, objectKey: { not: null } },
         data: {

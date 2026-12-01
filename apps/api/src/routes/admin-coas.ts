@@ -63,43 +63,53 @@ export async function adminCoaRoutes(app: FastifyInstance) {
     { preHandler: requireAdmin('catalog', 'view') },
     async (req) => {
       const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-      const product = await prisma.catalogProduct.findUniqueOrThrow({
-        where: { id },
-      });
-      const batches = await prisma.coaCoverageBatch.findMany({
-        where: {
-          productId: id,
-          state: { in: ['active', 'needs_reconciliation'] },
+      return prisma.$transaction(
+        async (tx) => {
+          const product = await tx.catalogProduct.findUniqueOrThrow({
+            where: { id },
+          });
+          const batches = await tx.coaCoverageBatch.findMany({
+            where: {
+              productId: id,
+              state: { in: ['active', 'needs_reconciliation'] },
+            },
+            include: { revision: true, physicalLot: true },
+          });
+          const inv = await coverageInventory(tx, id);
+          return {
+            product,
+            editVersion: product.updatedAt.toISOString(),
+            sellingUnit: product.sellingUnit,
+            inventoryFresh: inv.fresh,
+            summary: await coverageSummary(tx, id),
+            rows: batches
+              .filter(
+                (b) => !b.physicalLotId && b.revision.status !== 'withdrawn',
+              )
+              .map((b) => ({
+                id: b.id,
+                revisionId: b.revisionId,
+                quantity: b.remaining,
+                filename:
+                  b.revision.title ||
+                  b.revision.reportNumber ||
+                  b.revision.filename,
+                lotCode: b.lotCode ?? undefined,
+                expiresAt: b.expiresAt?.toISOString().slice(0, 10),
+                state: b.state,
+              })),
+            physicalQuantity: batches.reduce(
+              (n, b) =>
+                n +
+                (b.physicalLot?.state === 'released'
+                  ? b.physicalLot.onHand
+                  : 0),
+              0,
+            ),
+          };
         },
-        include: { revision: true, physicalLot: true },
-      });
-      const inv = await coverageInventory(prisma, id);
-      return {
-        editVersion: product.updatedAt.toISOString(),
-        sellingUnit: product.sellingUnit,
-        inventoryFresh: inv.fresh,
-        summary: await coverageSummary(prisma, id),
-        rows: batches
-          .filter((b) => !b.physicalLotId && b.revision.status !== 'withdrawn')
-          .map((b) => ({
-            id: b.id,
-            revisionId: b.revisionId,
-            quantity: b.remaining,
-            filename:
-              b.revision.title ||
-              b.revision.reportNumber ||
-              b.revision.filename,
-            lotCode: b.lotCode ?? undefined,
-            expiresAt: b.expiresAt?.toISOString().slice(0, 10),
-            state: b.state,
-          })),
-        physicalQuantity: batches.reduce(
-          (n, b) =>
-            n +
-            (b.physicalLot?.state === 'released' ? b.physicalLot.onHand : 0),
-          0,
-        ),
-      };
+        { isolationLevel: 'RepeatableRead' },
+      );
     },
   );
   const params = z.object({ id: z.string().uuid() });

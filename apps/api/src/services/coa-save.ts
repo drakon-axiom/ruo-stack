@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { PrismaClient, Prisma } from '@ruostack/db';
 import {
+  AUDIT_ACTIONS,
   canWrite,
   CoaSaveSchema,
   CatalogCreateSchema,
@@ -163,10 +164,17 @@ export class CoaSave {
     };
     const prior = await replay(this.db);
     if (prior) return prior;
-    const intent = await this.owned(actor, input.intentId);
-    if (intent.productId !== (input.productId ?? null)) throw Forbidden();
-    for (const row of input.rows)
-      if (row.uploadId) await this.prepare(actor, input.intentId, row.uploadId);
+    try {
+      const intent = await this.owned(actor, input.intentId);
+      if (intent.productId !== (input.productId ?? null)) throw Forbidden();
+      for (const row of input.rows)
+        if (row.uploadId)
+          await this.prepare(actor, input.intentId, row.uploadId);
+    } catch (error) {
+      const committed = await replay(this.db);
+      if (committed) return committed;
+      throw error;
+    }
     return this.db.$transaction(
       async (tx) => {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${input.key},0))`;
@@ -214,6 +222,7 @@ export class CoaSave {
             data: data as Prisma.CatalogProductCreateInput,
           });
         }
+        const beforeProduct = product;
         const old = await tx.coaCoverageBatch.findMany({
           where: { productId: product.id },
           include: { physicalLot: true },
@@ -238,7 +247,22 @@ export class CoaSave {
           })
         ).reduce((n, b) => n + b.onHand, 0);
         const total = input.rows.reduce((n, r) => n + r.quantity, physical);
+        const unchanged = (row: (typeof input.rows)[number]) => {
+          const b = old.find((b) => b.id === row.id);
+          return (
+            !!b &&
+            !row.uploadId &&
+            (!row.revisionId || row.revisionId === b.revisionId) &&
+            row.quantity === b.remaining &&
+            (row.lotCode || null) === b.lotCode &&
+            (row.expiresAt || null) ===
+              (b.expiresAt?.toISOString().slice(0, 10) ?? null)
+          );
+        };
+        const quantityChange =
+          input.reconcile || input.rows.some((row) => !unchanged(row));
         if (
+          quantityChange &&
           input.rows.length &&
           ((product.isPublished && !fresh) ||
             (fresh &&
@@ -262,6 +286,38 @@ export class CoaSave {
               'coverage_batch',
               'This batch requires advanced physical-lot controls or is historical',
             );
+          if (previous && unchanged(row) && !input.reconcile) continue;
+          if (
+            previous?.state === 'needs_reconciliation' &&
+            !input.reconcile &&
+            row.quantity > 0
+          )
+            throw Conflict(
+              'reconcile_required',
+              'Explicitly reconcile uncertain quantities with an evidence reason',
+            );
+          if (previous && row.quantity === 0) {
+            await tx.coaCoverageBatch.update({
+              where: { id: previous.id },
+              data: {
+                remaining: 0,
+                state: 'exhausted',
+                version: { increment: 1 },
+              },
+            });
+            await tx.coaCoverageMovement.create({
+              data: {
+                batchId: previous.id,
+                operationKey: input.key,
+                kind: 'exhausted',
+                before: previous.remaining,
+                after: 0,
+                actorId: actor.id,
+                reason: input.reason,
+              },
+            });
+            continue;
+          }
           let revisionId = previous?.revisionId ?? row.revisionId;
           if (row.uploadId) {
             const u = await tx.coaSaveUpload.findUniqueOrThrow({
@@ -373,8 +429,34 @@ export class CoaSave {
           where: { id: input.intentId },
           data: { status: 'committed', productId: product.id },
         });
-        if (fresh) await resolveInventoryException(tx, `coa:${product.id}`);
+        if (
+          fresh &&
+          !(await tx.coaCoverageBatch.count({
+            where: { productId: product.id, state: 'needs_reconciliation' },
+          }))
+        )
+          await resolveInventoryException(tx, `coa:${product.id}`);
         await enqueueCoaWriteback(tx, 'product', product.id);
+        const catalogSnapshot = (p: typeof product) =>
+          Object.fromEntries(
+            Object.entries(fieldsMap).map(([api, key]) => [
+              api,
+              (p as unknown as Record<string, unknown>)[key] ?? null,
+            ]),
+          );
+        await writeAudit(tx, {
+          actorType: 'admin',
+          actorId: actor.id,
+          action: input.productId
+            ? AUDIT_ACTIONS.catalogUpdated
+            : AUDIT_ACTIONS.catalogCreated,
+          targetType: 'catalog_product',
+          targetId: product.id,
+          ...(input.productId
+            ? { before: catalogSnapshot(beforeProduct) }
+            : {}),
+          after: catalogSnapshot(product),
+        });
         await writeAudit(tx, {
           actorType: 'admin',
           actorId: actor.id,
@@ -408,7 +490,15 @@ export class CoaSave {
     const intents = await this.db.coaSaveIntent.findMany({
       where: {
         expiresAt: { lt: new Date() },
-        uploads: { some: { cleanedAt: null } },
+        uploads: {
+          some: {
+            cleanedAt: null,
+            OR: [
+              { nextCleanupAt: null },
+              { nextCleanupAt: { lte: new Date() } },
+            ],
+          },
+        },
       },
       take: 100,
       orderBy: { expiresAt: 'asc' },
@@ -422,21 +512,42 @@ export class CoaSave {
         });
       });
       const uploads = await this.db.coaSaveUpload.findMany({
-        where: { intentId: i.id, cleanedAt: null },
+        where: {
+          intentId: i.id,
+          cleanedAt: null,
+          OR: [{ nextCleanupAt: null }, { nextCleanupAt: { lte: new Date() } }],
+        },
       });
       for (const u of uploads) {
-        if (
-          !(await this.db.coaRevision.count({
-            where: { objectKey: u.finalKey },
-          }))
-        )
-          await this.storage.remove(u.finalKey);
-        await this.storage.remove(u.uploadKey);
-        await this.db.coaSaveUpload.update({
-          where: { id: u.id },
-          data: { cleanedAt: new Date() },
-        });
+        try {
+          if (
+            !(await this.db.coaRevision.count({
+              where: { objectKey: u.finalKey },
+            }))
+          )
+            await this.storage.remove(u.finalKey);
+          await this.storage.remove(u.uploadKey);
+          await this.db.coaSaveUpload.update({
+            where: { id: u.id },
+            data: { cleanedAt: new Date(), nextCleanupAt: null },
+          });
+        } catch {
+          await this.db.coaSaveUpload.update({
+            where: { id: u.id },
+            data: {
+              cleanupAttempts: { increment: 1 },
+              nextCleanupAt: new Date(
+                Date.now() +
+                  Math.min(
+                    86400000,
+                    60000 * 2 ** Math.min(u.cleanupAttempts, 10),
+                  ),
+              ),
+            },
+          });
+        }
       }
     }
+    return { processed: intents.length };
   }
 }

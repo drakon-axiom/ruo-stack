@@ -23,6 +23,7 @@ export const CoaSaveSchema = z.object({
   snapshotId: z.string().uuid().nullable(),
   fields: z.union([CatalogCreateSchema, CatalogUpdateSchema]),
   rows: z.array(CoaCoverageRowSchema).max(100),
+  reconcile: z.boolean().default(false),
   reason: z.string().trim().min(1).max(1000),
 });
 export type CoaCoverageRow = z.infer<typeof CoaCoverageRowSchema>;

@@ -40,6 +40,7 @@ for (const mobile of [false, true])
         }),
       ),
     );
+    let coverageLoads = 0;
     let calls = 0,
       files = 0;
     const saved: any[] = [];
@@ -59,13 +60,25 @@ for (const mobile of [false, true])
         return;
       }
       if (path === '/api/admin/catalog') body = { products: [product] };
-      else if (path.endsWith('/coverage'))
+      else if (path.endsWith('/coverage')) {
+        coverageLoads++;
         body = {
+          product: { ...product, wholesaleStarter: calls === 0 ? 250 : 300 },
           editVersion: product.updatedAt,
           sellingUnit: 'kits',
           inventoryFresh: true,
           physicalQuantity: 0,
-          rows: [],
+          rows:
+            calls === 0
+              ? []
+              : [
+                  {
+                    id: '10000000-0000-4000-8000-000000000009',
+                    revisionId: '10000000-0000-4000-8000-000000000008',
+                    filename: 'Concurrent.pdf',
+                    quantity: 50,
+                  },
+                ],
           summary: {
             state: 'none',
             onHand: 500,
@@ -75,7 +88,7 @@ for (const mobile of [false, true])
             reports: [],
           },
         };
-      else if (path.endsWith('/coas')) body = { revisions: [] };
+      } else if (path.endsWith('/coas')) body = { revisions: [] };
       else if (path.endsWith('/lots')) body = { lots: [], lotTracking: false };
       else if (path === '/api/admin/coas/intents')
         body = { id: '10000000-0000-4000-8000-000000000004' };
@@ -129,6 +142,9 @@ for (const mobile of [false, true])
     await expect(
       section.getByText('500 kits on hand · 500 covered'),
     ).toBeVisible();
+    await expect(
+      page.getByRole('button', { name: 'Unpublish', exact: true }),
+    ).toBeDisabled();
     await page
       .getByRole('button', { name: 'Save product', exact: true })
       .click();
@@ -150,7 +166,66 @@ for (const mobile of [false, true])
       .click();
     await expect(section).not.toBeVisible();
     expect(saved).toHaveLength(2);
-    expect(saved[1].rows.map((r: any) => r.quantity)).toEqual([200, 300]);
+    expect(saved[0].fields.wholesale_starter).toBe(250);
+    expect(saved[1].rows.map((r: any) => r.quantity)).toEqual([200, 300, 50]);
+    expect(saved[1].fields.wholesale_starter).toBe(300);
+    expect(
+      saved[1].rows.some(
+        (r: any) => r.id === '10000000-0000-4000-8000-000000000009',
+      ),
+    ).toBe(true);
     expect(files).toBe(2);
     expect(errors).toEqual([]);
   });
+
+test('customer coverage renders two downloadable reports without quantity guesses', async ({
+  page,
+  context,
+}) => {
+  const component = `/@fs/${process.cwd()}/apps/brand-web/src/screens/coas/CatalogLotCoas.tsx`;
+  await page.route('**/coverage-browser-harness', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: `<html><body><div id="root"></div><script type="module">
+ import React from '/node_modules/.vite/deps/react.js';
+ import ReactDOM from '/node_modules/.vite/deps/react-dom_client.js';const {createRoot}=ReactDOM;
+ import RefreshRuntime from '/@react-refresh';
+ RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;
+ const {CatalogLotCoas}=await import('${component}');
+ createRoot(document.getElementById('root')).render(React.createElement(CatalogLotCoas,{reports:[],unit:'kits',coverage:{state:'reconciling',onHand:450,covered:null,uncovered:null,reports:[{publicId:'a',title:'Report A.pdf',quantity:null,lab:null,testDate:null,lots:[]},{publicId:'b',title:'Report B.pdf',quantity:null,lab:null,testDate:null,lots:[]}]}}));
+ </script></body></html>`,
+    }),
+  );
+  await context.route('**/coa/*/view', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: 'PDF viewing endpoint reached',
+    }),
+  );
+  await context.route('**/coa/*/download', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      body: 'PDF download endpoint reached',
+    }),
+  );
+  await page.goto('/coverage-browser-harness');
+  await page.getByText('COAs (2)').click();
+  await expect(
+    page.getByText('COA quantities are being reconciled'),
+  ).toBeVisible();
+  await expect(page.getByText(/Covers \d/)).toHaveCount(0);
+  const viewPromise = page.waitForEvent('popup');
+  await page
+    .getByRole('link', { name: 'View Report A.pdf', exact: true })
+    .click();
+  const view = await viewPromise;
+  await expect(view).toHaveURL(/\/coa\/a\/view$/);
+  await view.close();
+  const downloadPromise = page.waitForEvent('popup');
+  await page
+    .getByRole('link', { name: 'Download Report B.pdf', exact: true })
+    .click();
+  const download = await downloadPromise;
+  await expect(download).toHaveURL(/\/coa\/b\/download$/);
+  await download.close();
+});

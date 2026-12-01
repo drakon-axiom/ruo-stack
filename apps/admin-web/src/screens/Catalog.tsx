@@ -3,7 +3,7 @@ import type { InventoryAvailability } from '@ruostack/shared';
 import { CoaJobs } from './catalog/CoaJobs.js';
 import { ProductLots } from './catalog/ProductLots.js';
 import { ProductCoas } from './catalog/ProductCoas.js';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { canWrite, MAX_IMPORT_ROWS } from '@ruostack/shared';
 import { api, apiDownload, ApiError } from '../lib/api.js';
@@ -604,7 +604,7 @@ export function Catalog() {
 }
 
 function EditDrawer({
-  product,
+  product: initialProduct,
   writable,
   onClose,
   onSaved,
@@ -614,7 +614,8 @@ function EditDrawer({
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const coverage = useCoverageEditor(product.id);
+  const [product, setProduct] = useState(initialProduct);
+  const coverage = useCoverageEditor(product.id, rebaseProduct);
   const [sku, setSku] = useState(product.canonicalSku);
   const [name, setName] = useState(product.name);
   const [costS, setCostS] = useState(
@@ -633,6 +634,82 @@ function EditDrawer({
   const [status, setStatus] = useState(product.status);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+  function values(p: Product) {
+    return {
+      sku: p.canonicalSku,
+      name: p.name,
+      costS: String(p.wholesaleStarter / 100),
+      costP: String(p.wholesalePro / 100),
+      costV: String(p.wholesaleVolume / 100),
+      retail: String(p.suggestedRetail / 100),
+      weight: p.weight?.toString() ?? '',
+      packaging: p.packagingRule ?? '',
+      coa: p.coaId ?? '',
+    };
+  }
+  const baseline = useRef(values(initialProduct)),
+    current = useRef(values(initialProduct));
+  current.current = {
+    sku,
+    name,
+    costS,
+    costP,
+    costV,
+    retail,
+    weight,
+    packaging,
+    coa,
+  };
+  function rebaseProduct(raw: Record<string, unknown>, keep: boolean) {
+    const remote = raw as unknown as Product,
+      next = values(remote),
+      keys = Object.keys(next) as (keyof typeof next)[];
+    const conflicts = keys.filter(
+      (k) =>
+        current.current[k] !== baseline.current[k] &&
+        next[k] !== baseline.current[k] &&
+        next[k] !== current.current[k],
+    );
+    if (
+      conflicts.length &&
+      !confirm(
+        `These fields changed elsewhere: ${conflicts.join(', ')}. Keep your entered values instead?`,
+      )
+    )
+      return false;
+    const setters = {
+      sku: setSku,
+      name: setName,
+      costS: setCostS,
+      costP: setCostP,
+      costV: setCostV,
+      retail: setRetail,
+      weight: setWeight,
+      packaging: setPackaging,
+      coa: setCoa,
+    };
+    const merged = { ...next };
+    for (const key of keys)
+      merged[key] =
+        current.current[key] !== baseline.current[key]
+          ? current.current[key]
+          : next[key];
+    current.current = merged;
+    for (const key of keys) setters[key](merged[key]);
+    baseline.current = next;
+    setProduct(remote);
+    setStatus(remote.status);
+    return true;
+  }
+  function lifecycleAllowed() {
+    if (coverage.dirty) {
+      setErr(
+        'Save or discard pending product and COA changes before a lifecycle action.',
+      );
+      return false;
+    }
+    return true;
+  }
   // UI hint only — the server re-checks orders and provisioning records before
   // allowing a hard delete, and 409s with the reason if it can't.
   const canDelete = !product.isPublished;
@@ -654,12 +731,13 @@ function EditDrawer({
       });
       onSaved();
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : 'Save failed');
+      setErr(e instanceof Error ? e.message : 'Save failed');
       setBusy(false);
     }
   }
 
   async function publish() {
+    if (!lifecycleAllowed()) return;
     setBusy(true);
     try {
       await api(`/api/admin/catalog/${product.id}/publish`, { method: 'POST' });
@@ -672,6 +750,7 @@ function EditDrawer({
 
   /** Unpublish also pushes the product out-of-stock in brand storefronts. */
   async function unpublish() {
+    if (!lifecycleAllowed()) return;
     if (
       !confirm(
         'Unpublish this product? Brands can no longer order it, and stores that already carry it will be set out-of-stock.',
@@ -691,6 +770,7 @@ function EditDrawer({
   }
 
   async function archive() {
+    if (!lifecycleAllowed()) return;
     if (
       !confirm(
         'Archive this product? It leaves the catalog entirely. You can restore it later.',
@@ -708,6 +788,7 @@ function EditDrawer({
   }
 
   async function unarchive() {
+    if (!lifecycleAllowed()) return;
     setBusy(true);
     try {
       await api(`/api/admin/catalog/${product.id}/unarchive`, {
@@ -722,6 +803,7 @@ function EditDrawer({
 
   /** Hard delete — the API allows it only for a never-published draft. */
   async function remove() {
+    if (!lifecycleAllowed()) return;
     if (
       !confirm(`Delete “${product.name}” permanently? This cannot be undone.`)
     )
@@ -737,6 +819,7 @@ function EditDrawer({
   }
 
   async function changeStock(next: Product['status']) {
+    if (!lifecycleAllowed()) return;
     setStatus(next);
     await api(`/api/admin/catalog/${product.id}/stock`, {
       method: 'POST',
@@ -766,11 +849,19 @@ function EditDrawer({
                   Restore from archive
                 </Button>
               ) : !product.isPublished ? (
-                <Button variant="ghost" onClick={publish} disabled={busy}>
+                <Button
+                  variant="ghost"
+                  onClick={publish}
+                  disabled={busy || coverage.dirty}
+                >
                   Publish
                 </Button>
               ) : (
-                <Button variant="ghost" onClick={unpublish} disabled={busy}>
+                <Button
+                  variant="ghost"
+                  onClick={unpublish}
+                  disabled={busy || coverage.dirty}
+                >
                   Unpublish
                 </Button>
               )}

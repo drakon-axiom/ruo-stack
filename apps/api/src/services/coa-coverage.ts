@@ -228,8 +228,24 @@ export async function publishCoverage(
   const { mapping: m, fresh } = await coverageInventory(tx, productId);
   if (
     !fresh ||
-    rows.some((b) => b.state === 'needs_reconciliation') ||
-    rows.reduce((n, b) => n + b.remaining, 0) > m!.onHand!
+    rows.some(
+      (b) =>
+        b.state === 'needs_reconciliation' ||
+        b.mappingVersion !== m?.version ||
+        b.baseline == null ||
+        b.baseline > m!.onHand! ||
+        !['awaiting_review', 'reviewed', 'published'].includes(
+          b.revision.status,
+        ),
+    ) ||
+    rows.reduce((n, b) => n + b.remaining, 0) +
+      (
+        await tx.productLot.aggregate({
+          where: { productId, state: 'released' },
+          _sum: { onHand: true },
+        })
+      )._sum.onHand! >
+      m!.onHand!
   )
     throw Conflict(
       'coa_reconcile',
@@ -238,7 +254,7 @@ export async function publishCoverage(
   await tx.coaRevision.updateMany({
     where: {
       id: { in: rows.map((b) => b.revisionId) },
-      status: 'awaiting_review',
+      status: { in: ['awaiting_review', 'reviewed'] },
       objectKey: { not: null },
     },
     data: { status: 'published', publishedAt: new Date() },

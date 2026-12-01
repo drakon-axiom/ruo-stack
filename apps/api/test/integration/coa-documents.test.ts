@@ -39,6 +39,7 @@ async function product() {
       canonicalSku: randomUUID(),
       compound: 'Test',
       name: 'COA test',
+      isPublished: true,
       wholesaleStarter: 1,
       wholesalePro: 1,
       wholesaleVolume: 1,

@@ -1,4 +1,5 @@
-import {publishCoverage} from '../../src/services/coa-coverage.ts';
+import { CoaDocuments } from '../../src/services/coa-documents.ts';
+import { publishCoverage } from '../../src/services/coa-coverage.ts';
 import {
   coverageSummary,
   reconcileCoverage,
@@ -283,6 +284,7 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')('atomic COA save', () => {
       snapshotId,
       rows: [{ id: batch.id, quantity: 100 }],
       reason: 'Count verified against packing record',
+      reconcile: true,
     });
     expect((await coverageSummary(db, p.id)).covered).toBe(100);
     expect(
@@ -314,13 +316,214 @@ describe.skipIf(process.env.RUN_DB_TESTS !== '1')('atomic COA save', () => {
       service.intent({ ...actor, role: 'support' }, f.p.id),
     ).rejects.toMatchObject({ statusCode: 403 });
   });
- it('publishes reconciled draft attachments with the product and refuses stale stock',async()=>{
-  const f=await fixture();await db.catalogProduct.update({where:{id:f.p.id},data:{isPublished:false}});const p=await db.catalogProduct.findUniqueOrThrow({where:{id:f.p.id}});
-  await service.save(actor,{...f.body,editVersion:p.updatedAt.toISOString()});
-  expect((await coverageSummary(db,p.id)).reports).toHaveLength(0);
-  await db.$transaction(tx=>publishCoverage(tx,p.id,actor.id));expect((await coverageSummary(db,p.id)).reports).toHaveLength(1);
-  await db.inventoryMapping.update({where:{productId:p.id},data:{observedAt:new Date(0)}});
-  await expect(db.$transaction(tx=>publishCoverage(tx,p.id,actor.id))).rejects.toMatchObject({statusCode:409});
- });
+  it('publishes reconciled draft attachments with the product and refuses stale stock', async () => {
+    const f = await fixture();
+    await db.catalogProduct.update({
+      where: { id: f.p.id },
+      data: { isPublished: false },
+    });
+    const p = await db.catalogProduct.findUniqueOrThrow({
+      where: { id: f.p.id },
+    });
+    await service.save(actor, {
+      ...f.body,
+      editVersion: p.updatedAt.toISOString(),
+    });
+    expect((await coverageSummary(db, p.id)).reports).toHaveLength(0);
+    await db.$transaction((tx) => publishCoverage(tx, p.id, actor.id));
+    expect((await coverageSummary(db, p.id)).reports).toHaveLength(1);
+    await db.inventoryMapping.update({
+      where: { productId: p.id },
+      data: { observedAt: new Date(0) },
+    });
+    await expect(
+      db.$transaction((tx) => publishCoverage(tx, p.id, actor.id)),
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
 
+  it('review: advanced publishing cannot expose a never-published draft attachment', async () => {
+    const f = await fixture();
+    await db.catalogProduct.update({
+      where: { id: f.p.id },
+      data: { isPublished: false },
+    });
+    const p = await db.catalogProduct.findUniqueOrThrow({
+      where: { id: f.p.id },
+    });
+    await service.save(actor, {
+      ...f.body,
+      editVersion: p.updatedAt.toISOString(),
+    });
+    const r = await db.coaRevision.findFirstOrThrow({
+      where: { document: { productId: p.id } },
+    });
+    const docs = new CoaDocuments(db, storage);
+    await docs.reviewCoaRevision(actor, r.id, 'approved');
+    await expect(docs.publishCoaRevision(actor, r.id)).rejects.toMatchObject({
+      statusCode: 409,
+    });
+    await db.$transaction((tx) => publishCoverage(tx, p.id, actor.id));
+    expect(
+      (await db.coaRevision.findUniqueOrThrow({ where: { id: r.id } })).status,
+    ).toBe('published');
+  });
+  it('review: unrelated edits preserve uncertainty and work while inventory is stale', async () => {
+    const f = await fixture();
+    await service.save(actor, f.body);
+    const snapshotId = randomUUID();
+    await db.$transaction(async (tx) => {
+      await tx.inventoryMapping.update({
+        where: { productId: f.p.id },
+        data: { onHand: 450, available: 450, snapshotId },
+      });
+      await reconcileCoverage(tx, f.p.id, 450, snapshotId, 0);
+    });
+    async function edit() {
+      const p = await db.catalogProduct.findUniqueOrThrow({
+          where: { id: f.p.id },
+        }),
+        b = await db.coaCoverageBatch.findFirstOrThrow({
+          where: { productId: p.id },
+        }),
+        i = await service.intent(actor, p.id);
+      return service.save(actor, {
+        ...f.body,
+        key: randomUUID(),
+        intentId: i.id,
+        editVersion: p.updatedAt.toISOString(),
+        snapshotId,
+        rows: [{ id: b.id, quantity: b.remaining }],
+        fields: { name: 'Only name changed' },
+      });
+    }
+    await edit();
+    expect((await coverageSummary(db, f.p.id)).state).toBe('reconciling');
+    await db.inventoryMapping.update({
+      where: { productId: f.p.id },
+      data: { observedAt: new Date(0) },
+    });
+    await expect(edit()).resolves.toBeTruthy();
+  });
+  it('review: rejected draft coverage can be archived without trapping product edits', async () => {
+    const f = await fixture();
+    await db.catalogProduct.update({
+      where: { id: f.p.id },
+      data: { isPublished: false },
+    });
+    let p = await db.catalogProduct.findUniqueOrThrow({
+      where: { id: f.p.id },
+    });
+    await service.save(actor, {
+      ...f.body,
+      editVersion: p.updatedAt.toISOString(),
+    });
+    const r = await db.coaRevision.findFirstOrThrow({
+      where: { document: { productId: p.id } },
+    });
+    await new CoaDocuments(db, storage).reviewCoaRevision(
+      actor,
+      r.id,
+      'rejected',
+    );
+    p = await db.catalogProduct.findUniqueOrThrow({ where: { id: p.id } });
+    const b = await db.coaCoverageBatch.findFirstOrThrow({
+        where: { productId: p.id },
+      }),
+      i = await service.intent(actor, p.id);
+    await expect(
+      service.save(actor, {
+        ...f.body,
+        key: randomUUID(),
+        intentId: i.id,
+        editVersion: p.updatedAt.toISOString(),
+        rows: [{ id: b.id, quantity: 0 }],
+      }),
+    ).resolves.toBeTruthy();
+  });
+  it('review: aggregate field changes retain catalog before/after audit values', async () => {
+    const f = await fixture();
+    await service.save(actor, {
+      ...f.body,
+      fields: { name: 'Changed', wholesale_starter: 222 },
+    });
+    const audits = await db.auditLog.findMany({
+      where: { targetId: f.p.id, action: 'catalog.updated' },
+    });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]?.before).toMatchObject({
+      name: 'test',
+      wholesale_starter: 100,
+    });
+    expect(audits[0]?.after).toMatchObject({
+      name: 'Changed',
+      wholesale_starter: 222,
+    });
+  });
+
+  it('review: concurrent identical retry returns the stored result after intent commits', async () => {
+    const f = await fixture(),
+      other = new CoaSave(db, storage);
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>((r) => (enter = r)),
+      gate = new Promise<void>((r) => (release = r));
+    const owned = other.owned.bind(other);
+    other.owned = async (...args) => {
+      enter();
+      await gate;
+      return owned(...args);
+    };
+    const retry = other.save(actor, f.body);
+    await entered;
+    const result = await service.save(actor, f.body);
+    release();
+    await expect(retry).resolves.toEqual(result);
+  });
+  it('review: draft publication counts released physical coverage too', async () => {
+    const f = await fixture();
+    await db.catalogProduct.update({
+      where: { id: f.p.id },
+      data: { isPublished: false },
+    });
+    const p = await db.catalogProduct.findUniqueOrThrow({
+      where: { id: f.p.id },
+    });
+    await service.save(actor, {
+      ...f.body,
+      editVersion: p.updatedAt.toISOString(),
+      rows: [{ uploadId: f.u.id, quantity: 400 }],
+    });
+    const r = await db.coaRevision.findFirstOrThrow({
+      where: { document: { productId: p.id } },
+    });
+    await db.productLot.create({
+      data: {
+        productId: p.id,
+        coaRevisionId: r.id,
+        lotCode: randomUUID(),
+        state: 'released',
+        onHand: 200,
+      },
+    });
+    await expect(
+      db.$transaction((tx) => publishCoverage(tx, p.id, actor.id)),
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
+  it('review: one storage cleanup failure does not block later expired uploads', async () => {
+    const first = await fixture(),
+      second = await fixture();
+    await db.coaSaveIntent.updateMany({
+      where: { id: { in: [first.intent.id, second.intent.id] } },
+      data: { expiresAt: new Date(0) },
+    });
+    const failing = new CoaSave(db, {
+      ...storage,
+      async remove(key) {
+        if (key === first.u.uploadUrl) throw Error('storage outage');
+        await storage.remove(key);
+      },
+    });
+    await expect(failing.cleanup()).resolves.toBeDefined();
+    expect(objects.has(second.u.uploadUrl)).toBe(false);
+    expect(objects.has(first.u.uploadUrl)).toBe(true);
+  });
 });

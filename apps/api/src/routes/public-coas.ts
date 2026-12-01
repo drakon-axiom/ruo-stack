@@ -68,11 +68,23 @@ export async function publicCoaRoutes(app: FastifyInstance) {
     });
     if (!p) throw NotFound();
     const coverage = await coverageSummary(prisma, p.id);
+    const history = (
+      await prisma.coaRevision.findMany({
+        where: {
+          document: { productId: p.id },
+          status: { in: ['published', 'withdrawn'] },
+          publishedAt: { not: null },
+          objectKey: { not: null },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+      })
+    ).filter((r) => !coverage.reports.some((c) => c.publicId === r.publicId));
     return reply
       .type('text/html')
       .send(
         html(
-          `<h1>${escape(p.name)} — certificates</h1><p>Product coverage is separate from shipped lot evidence shown on your order.</p>${coverage.state === 'reconciling' ? '<p>COA quantities are being reconciled</p>' : ''}<ul>${coverage.reports.map((d) => `<li>${escape(d.title)}${d.quantity === null ? '' : ` — covers ${d.quantity} ${escape(p.sellingUnit)}`} · <a href="/coa/${d.publicId}/view">View</a> · <a href="/coa/${d.publicId}/download">Download</a></li>`).join('')}</ul>${!coverage.reports.length ? '<p>COA not yet available</p>' : ''}`,
+          `<h1>${escape(p.name)} — certificates</h1><p>Product coverage is separate from shipped lot evidence shown on your order.</p>${coverage.state === 'reconciling' ? '<p>COA quantities are being reconciled</p>' : ''}<ul>${coverage.reports.map((d) => `<li>${escape(d.title)}${d.quantity === null ? '' : ` — covers ${d.quantity} ${escape(p.sellingUnit)}`} · <a href="/coa/${d.publicId}/view">View</a> · <a href="/coa/${d.publicId}/download">Download</a></li>`).join('')}</ul>${!coverage.reports.length ? '<p>COA not yet available for current inventory</p>' : ''}${history.length ? `<h2>Report references and history</h2><p>These reports do not assert current stock coverage.</p><ul>${history.map((r) => `<li><a href="/coa/${r.publicId}">${escape(r.title || r.reportNumber || r.filename)}</a>${r.status === 'withdrawn' ? ' — withdrawn' : ''}</li>`).join('')}</ul>` : ''}`,
         ),
       );
   });

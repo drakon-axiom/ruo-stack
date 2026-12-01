@@ -8,6 +8,7 @@ import {
 import { Button, Field, Input } from '@ruostack/ui';
 import { api } from '../../lib/api.js';
 type Row = CoaCoverageRow & {
+  state?: string;
   filename: string;
   file?: File;
   uploadUrl?: string;
@@ -16,6 +17,7 @@ type Row = CoaCoverageRow & {
   preview?: string;
 };
 type Loaded = {
+  product: Record<string, unknown>;
   editVersion: string;
   sellingUnit: string;
   inventoryFresh: boolean;
@@ -23,14 +25,23 @@ type Loaded = {
   rows: Row[];
   physicalQuantity: number;
 };
-export function useCoverageEditor(productId?: string) {
+export function useCoverageEditor(
+  productId?: string,
+  onSnapshot?: (product: Record<string, unknown>, keep: boolean) => boolean,
+) {
+  const [reconcile, setReconcile] = useState(false);
   const [rows, setRows] = useState<Row[]>([]),
     [loaded, setLoaded] = useState<Loaded | null>(null),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false),
-    [reason, setReason] = useState('Product certificate coverage'),
+    [reason, setReason] = useState(''),
     [dirty, setDirty] = useState(false),
     [revisions, setRevisions] = useState<CoaRevisionDto[]>([]);
+  const refreshGeneration = useRef(0),
+    rowsRef = useRef(rows),
+    loadedRef = useRef(loaded);
+  rowsRef.current = rows;
+  loadedRef.current = loaded;
   const intent = useRef<Promise<{ id: string }> | null>(null),
     operation = useRef<{ fingerprint: string; key: string } | null>(null),
     urls = useRef<string[]>([]);
@@ -42,15 +53,52 @@ export function useCoverageEditor(productId?: string) {
   );
   async function refresh(keep = true) {
     if (!productId) return;
+    const generation = ++refreshGeneration.current;
     try {
       const data = await api<Loaded>(
         `/api/admin/catalog/${productId}/coverage`,
       );
+      if (generation !== refreshGeneration.current) return;
+      const rows = rowsRef.current,
+        loaded = loadedRef.current;
+      let next = data.rows;
+      if (keep) {
+        const shape = (r: Row) =>
+          JSON.stringify([
+            r.quantity,
+            r.revisionId,
+            r.lotCode ?? '',
+            r.expiresAt ?? '',
+          ]);
+        next = [];
+        for (const row of rows) {
+          if (!row.id) {
+            next.push(row);
+            continue;
+          }
+          const before = loaded?.rows.find((r) => r.id === row.id),
+            remote = data.rows.find((r) => r.id === row.id);
+          const changed = before && shape(before) !== shape(row);
+          if (
+            changed &&
+            (!remote || shape(remote) !== shape(before!)) &&
+            !confirm(
+              `Coverage for ${row.filename} changed elsewhere. ${remote ? 'Keep your entered values instead?' : 'Discard this retired row?'}`,
+            )
+          )
+            return;
+          if (remote) next.push(changed ? row : remote);
+        }
+        for (const remote of data.rows)
+          if (!rows.some((r) => r.id === remote.id)) next.push(remote);
+      }
+      if (data.product && onSnapshot && !onSnapshot(data.product, keep)) return;
       setLoaded(data);
-      if (!keep) setRows(data.rows);
+      setRows(next);
       const docs = await api<{ revisions: CoaRevisionDto[] }>(
         `/api/admin/catalog/${productId}/coas`,
       );
+      if (generation !== refreshGeneration.current) return;
       setRevisions(
         docs.revisions.filter(
           (r) =>
@@ -65,6 +113,9 @@ export function useCoverageEditor(productId?: string) {
   }
   useEffect(() => {
     void refresh(false);
+    return () => {
+      refreshGeneration.current++;
+    };
   }, [productId]);
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
@@ -133,6 +184,8 @@ export function useCoverageEditor(productId?: string) {
   async function save(fields: unknown) {
     if (productId && !loaded)
       throw Error('Wait for certificate coverage to load before saving');
+    if (reconcile && !reason.trim())
+      throw Error('Enter the evidence or counting reason for reconciliation');
     setBusy(true);
     try {
       if (!intent.current)
@@ -161,7 +214,8 @@ export function useCoverageEditor(productId?: string) {
         editVersion: loaded?.editVersion,
         snapshotId: loaded?.summary.snapshotId ?? null,
         fields,
-        reason,
+        reason: reason.trim() || 'Product certificate coverage',
+        reconcile,
         rows: prepared.map(
           ({ filename, file, uploadUrl, uploaded, error, preview, ...row }) =>
             row,
@@ -206,6 +260,8 @@ export function useCoverageEditor(productId?: string) {
     busy,
     reason,
     setReason,
+    reconcile,
+    setReconcile,
     dirty,
     setDirty,
     revisions,
@@ -426,10 +482,29 @@ export function CoverageEditor({
               </select>
             </label>
           )}
+          {(e.loaded?.summary.state === 'reconciling' ||
+            e.rows.some((r) => r.state === 'needs_reconciliation')) && (
+            <label className="block text-sm">
+              <input
+                type="checkbox"
+                checked={e.reconcile}
+                disabled={e.busy}
+                onChange={(v) => {
+                  e.setReconcile(v.target.checked);
+                  e.setDirty(true);
+                }}
+              />{' '}
+              Reconcile these quantities using verified inventory or packing
+              evidence
+            </label>
+          )}
           <Field label="Change / reconciliation reason">
             <Input
               value={e.reason}
-              onChange={(v) => e.setReason(v.target.value)}
+              onChange={(v) => {
+                e.setReason(v.target.value);
+                e.setDirty(true);
+              }}
               disabled={e.busy}
             />
           </Field>
