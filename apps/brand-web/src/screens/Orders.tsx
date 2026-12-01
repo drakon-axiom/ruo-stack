@@ -1,3 +1,4 @@
+import {InventoryLabel,type CustomerInventory} from './inventory/InventoryLabel.js';
 import { OrderCertificates } from './coas/OrderCertificates.js';
 import { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -54,6 +55,7 @@ interface Order {
   id: string;
   status: string;
   blocker: string;
+  inventory_state?: string;
   recipient: {
     name: string;
     email: string | null;
@@ -73,6 +75,8 @@ interface Order {
   items: OrderItem[];
 }
 interface CatalogProduct {
+  inventory?:CustomerInventory;
+  sellingUnit?:string;
   id: string;
   name: string;
   dose?: string | null;
@@ -549,9 +553,11 @@ function OrderDrawer({
                   type="number"
                   min={1}
                   aria-label="Quantity"
+                  max={editing?undefined:catalog.find(p=>p.id===l.product_id)?.inventory?.availableToOrder??undefined}
                   value={l.qty}
                   onChange={(e) => setLine(i, { qty: Math.max(1, +e.target.value) })}
                 />
+                <InventoryLabel inventory={catalog.find(p=>p.id===l.product_id)?.inventory} unit={catalog.find(p=>p.id===l.product_id)?.sellingUnit}/>
                 <button
                   aria-label="Remove product"
                   className="rounded-md p-2 text-content-faint transition-colors duration-fast hover:text-danger"

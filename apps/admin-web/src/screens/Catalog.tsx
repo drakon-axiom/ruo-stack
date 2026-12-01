@@ -1,14 +1,17 @@
+import type {InventoryAvailability} from '@ruostack/shared';
 import {CoaJobs} from './catalog/CoaJobs.js';
 import { ProductLots } from './catalog/ProductLots.js';
 import { ProductCoas } from './catalog/ProductCoas.js';
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { canWrite, MAX_IMPORT_ROWS } from '@ruostack/shared';
 import { api, apiDownload, ApiError } from '../lib/api.js';
 import { useAuth } from '../lib/auth.js';
 import { Button, DataTable, Dialog, Download, Drawer, EmptyState, Field, InlineAlert, Input, KpiTile, Lock, PageHeader, Plus, Select, StatusPill, Tabs, Upload, type Column } from '@ruostack/ui';
 
 interface Product {
+  inventory?:InventoryAvailability;
+  sellingUnit?:string;
   id: string;
   canonicalSku: string;
   compound: string;
@@ -81,6 +84,7 @@ const COLUMNS: Column<Product>[] = [
     minWidth: 110,
     cell: (p) => <span className="text-success">{dollars(p.suggestedRetail)}</span>,
   },
+  {key:'inventory',header:'Available',cell:p=><span>{p.inventory?.managed?(p.inventory.availableToOrder==null?'Needs verification':`${p.inventory.availableToOrder} ${p.sellingUnit??'units'}`):p.inventory?'Preview only':'Not tracked'}</span>},
   { key: 'status', header: 'Status', minWidth: 120, cell: (p) => <StatusPill value={p.status} /> },
   {
     key: 'published',
@@ -99,12 +103,14 @@ const COLUMNS: Column<Product>[] = [
 
 export function Catalog() {
   const navigate = useNavigate();
+  const [params]=useSearchParams();
   const { claims } = useAuth();
   const writable = claims ? canWrite(claims.role, 'catalog') : false;
   const [products, setProducts] = useState<Product[]>([]);
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Product | null>(null);
+  useEffect(()=>{const id=params.get('product');if(!id)return;let active=true;api<Product>(`/api/admin/catalog/${id}`).then(p=>{if(active)setEditing(p);}).catch(()=>{});return()=>{active=false;};},[params]);
   const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(true);
   // Archived products are retired — a separate view, not mixed into the live catalog.
@@ -254,6 +260,8 @@ export function Catalog() {
             >
               Export snapshot
             </Button>
+            <Button variant="ghost" onClick={()=>navigate('/inventory')}>Inventory / Sync</Button>
+            {writable&&<Button variant="ghost" onClick={()=>navigate('/inventory?import=1')}>Import from ShipStation</Button>}
             {writable && !showArchived && (
               <Button variant="ghost" icon={Upload} onClick={() => navigate('/catalog/import')}>
                 Import CSV

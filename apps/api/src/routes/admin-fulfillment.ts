@@ -1,3 +1,4 @@
+import {syncOrderInventory} from '../services/inventory/availability.ts';
 import { enqueueCoaWriteback } from '../services/coa-outbox.ts';
 import { consumeConfirmedOrderLots } from '../services/order-lots.ts';
 import type { FastifyInstance } from 'fastify';
@@ -41,6 +42,7 @@ export async function adminFulfillmentRoutes(app: FastifyInstance): Promise<void
         id: o.id,
         brand_name: o.brand.brandName,
         status: o.status,
+        inventory_state:o.inventoryState,
         blocker: o.blocker,
         recipient: { name: o.recipientName, city: o.city, state: o.state, zip: o.zip },
         item_count: o._count.items,
@@ -104,7 +106,7 @@ export async function adminFulfillmentRoutes(app: FastifyInstance): Promise<void
     return { ok: true, wallet_charge_cents: updated.walletChargeCents, blocker: updated.blocker };
   });
 
-  // Re-send (failsafe): clear the export stamp so the order re-enters ShipStation's
+  // Re-send (failsafe): touch the update stamp so the order re-enters ShipStation's
   // next export pull. (Pull model — we can't force ShipStation to fetch; this makes
   // the order grabbable again on its next auto/manual refresh.) Touches updatedAt.
   app.post('/api/admin/orders/:id/resend', { preHandler: requireAdmin('fulfillment', 'write') }, async (req) => {
@@ -117,7 +119,7 @@ export async function adminFulfillmentRoutes(app: FastifyInstance): Promise<void
     }
     await prisma.$transaction(async (tx) => {
       // The update itself bumps @updatedAt → re-enters the export window.
-      await tx.order.update({ where: { id }, data: { exportedAt: null } });
+      await tx.order.update({ where: { id }, data: { updatedAt: new Date() } });
       await writeAudit(tx, {
         actorType: 'admin',
         actorId: req.admin!.adminUserId,
@@ -151,6 +153,8 @@ export async function adminFulfillmentRoutes(app: FastifyInstance): Promise<void
 
     const carrier = body.carrier ?? order.shippingCarrier ?? 'USPS';
     const shipped = await prisma.$transaction(async (tx) => {
+      const inventoryState=await syncOrderInventory(tx,id,'reject');
+      if(!['unmanaged','ready'].includes(inventoryState))throw Conflict('inventory_not_ready','Resolve inventory and order blockers before shipping');
       await consumeConfirmedOrderLots(tx,id,`manual-ship:${id}`);
       // Conditional transition: only ship an order still in a pre-ship state, so a
       // cancel that raced in between the read above and here isn't overwritten.
@@ -159,6 +163,7 @@ export async function adminFulfillmentRoutes(app: FastifyInstance): Promise<void
         data: { status: 'shipped', blocker: 'none', trackingNumber: body.tracking_number, carrier, shippedAt: new Date() },
       });
       if (gate.count === 0) throw Conflict('not_shippable', 'Order can no longer be shipped — it may have been cancelled');
+      await syncOrderInventory(tx,id);
       await enqueueCoaWriteback(tx,'shipment',id,`shipment:${id}`);
       const o = await tx.order.findUniqueOrThrow({ where: { id } });
       await writeAudit(tx, {

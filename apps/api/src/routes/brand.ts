@@ -1,3 +1,4 @@
+import {applyInventoryAvailability} from '../services/inventory/availability.ts';
 import {customerEmailLink} from '../services/email-notifications/customer-link.ts';
 import {queueEmail} from '../services/email-notifications/delivery.ts';
 import {loadConfig} from '../config.ts';
@@ -277,18 +278,22 @@ export async function brandRoutes(app: FastifyInstance): Promise<void> {
           images: true,
           coaId: true,
           lotTracking:true,
+          sellingUnit:true,
+          unitContents:true,
         },
       }),
       prisma.brandProductPrice.findMany({ where: { brandId }, select: { productId: true, retailCents: true } }),
     ]);
     const retailMap = new Map(brandPrices.map((b) => [b.productId, b.retailCents]));
-    const availableProducts = await applyLotAvailability(prisma, products);
+    const availableProducts = await applyInventoryAvailability(prisma,await applyLotAvailability(prisma, products));
     const lotCoas = await catalogLotCoas(prisma, availableProducts);
 
     return {
       plan,
       products: availableProducts.map((p) => ({
         lotCoas: lotCoas.get(p.id) ?? [],
+        sellingUnit:p.sellingUnit,unitContents:p.unitContents,
+        inventory:p.inventory?{availableToOrder:p.inventory.availableToOrder,state:p.inventory.state,observedAt:p.inventory.observedAt}:undefined,
         id: p.id,
         canonicalSku: p.canonicalSku,
         name: p.name,

@@ -2,6 +2,7 @@ import {sanitizeEmailHtml,htmlToPlainText,hasUsableActionLink} from './html.ts';
 export type TemplateAudience='customer'|'admin'|'both';
 export interface TemplateDefinition {audience:TemplateAudience;recipients:string;label:string;subject:string;body:string;sensitive:boolean;required:string[]}
 const definitions: Record<string,[string,string?]> = {
+ inventory_attention_ops:['Inventory needs attention'],inventory_recovered_ops:['Inventory synchronization recovered'],inventory_order_waiting:['Your order is awaiting inventory'],
  customer_signup_ops:['New customer signup'],customer_welcome:['Welcome to RUOStack'],
  admin_created_ops:['New backend admin account'],admin_onboarded_ops:['Backend admin onboarding completed'],admin_invitation:['Your RUOStack admin invitation','action_url'],
  customer_staff_invitation:['Your RUOStack team invitation','action_url'],customer_staff_invited_owner:['A team member was invited'],
@@ -15,7 +16,7 @@ const definitions: Record<string,[string,string?]> = {
  auth_password_changed:['Your password changed'],auth_email_changed:['Your email address changed'],auth_phone_changed:['Your phone number changed'],auth_identity_linked:['A sign-in method was linked'],auth_identity_unlinked:['A sign-in method was removed'],auth_mfa_enrolled:['An MFA factor was enrolled'],auth_mfa_removed:['An MFA factor was removed'],
  auth_recovery:['Reset your RUOStack password','action_url'],auth_confirmation:['Confirm your RUOStack email','action_url'],auth_email_change:['Confirm your email change','action_url'],auth_invitation:['Your RUOStack invitation','action_url'],auth_magic_link:['Sign in to RUOStack','action_url'],auth_reauthentication:['Your RUOStack verification code','code'],
 };
-const sharedTemplates=new Set(['customer_access_removed','customer_access_restored','order_action_required','claim_opened','claim_resolved','store_delivery_failed','store_connection_failed','shipment_traceability_exception']);
+const sharedTemplates=new Set(['inventory_order_waiting','customer_access_removed','customer_access_restored','order_action_required','claim_opened','claim_resolved','store_delivery_failed','store_connection_failed','shipment_traceability_exception']);
 function audienceFor(id:string):{audience:TemplateAudience;recipients:string}{
  if(id.endsWith('_ops'))return {audience:'admin',recipients:'Operations team.'};
  if(id==='admin_invitation')return {audience:'admin',recipients:'Invited backend administrator.'};

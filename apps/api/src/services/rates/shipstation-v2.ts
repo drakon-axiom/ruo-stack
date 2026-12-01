@@ -1,3 +1,4 @@
+import {providerPace} from '../shipstation-budget.ts';
 import type { RateOption, RateQuoteInput, RatesAdapter } from '@ruostack/shared';
 
 interface SsV2Rate {
@@ -44,6 +45,7 @@ export class ShipStationV2RatesAdapter implements RatesAdapter {
 
   private async getCarrierIds(checkpoint: () => Promise<void>): Promise<string[]> {
     if (this.carrierIds) return this.carrierIds;
+    await providerPace();
     await checkpoint();
     const res = await fetch(`${this.base}/carriers`, { headers: this.headers(), signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) });
     if (!res.ok) throw new Error(`ShipStation v2 /carriers → ${res.status}`);
@@ -56,6 +58,7 @@ export class ShipStationV2RatesAdapter implements RatesAdapter {
     const carrierIds = await this.getCarrierIds(checkpoint);
     if (carrierIds.length === 0) return [];
 
+    await providerPace();
     await checkpoint();
     const res = await fetch(`${this.base}/rates/estimate`, {
       method: 'POST',

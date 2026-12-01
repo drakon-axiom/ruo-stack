@@ -368,6 +368,12 @@ model CatalogProduct {
   createdAt           DateTime      @default(now()) @map("created_at")
   updatedAt           DateTime      @updatedAt @map("updated_at")
 
+  sellingUnit String @default("unit") @map("selling_unit")
+  unitContents String? @map("unit_contents")
+  inventorySetupRequired Boolean @default(false) @map("inventory_setup_required")
+  inventoryMapping InventoryMapping?
+  inventoryReservations InventoryReservation[]
+
   lotTracking Boolean @default(false) @map("lot_tracking")
   lots ProductLot[]
   coaDocuments CoaDocument[]
@@ -800,6 +806,8 @@ model Order {
   items OrderItem[]
   claims Claim[]
   lotAllocations OrderLotAllocation[]
+  inventoryState String @default("unmanaged") @map("inventory_state")
+  inventoryReservations InventoryReservation[]
   traceabilityStatus String @default("untracked") @map("traceability_status")
   traceabilityReason String? @map("traceability_reason")
 
@@ -872,6 +880,8 @@ model Claim {
 }
 
 model OrderItem {
+  fulfillmentSku String? @map("fulfillment_sku")
+  sellingUnit String? @map("selling_unit")
   id                String   @id @default(uuid()) @db.Uuid
   orderId           String   @map("order_id") @db.Uuid
   productId         String   @map("product_id") @db.Uuid
@@ -1196,4 +1206,107 @@ model EmailDelivery {
  sentAt DateTime? @map("sent_at")
  @@index([status,nextAttemptAt])
  @@map("email_delivery")
+}
+
+
+model InventoryConnection {
+ id String @id @default("shipstation")
+ enabled Boolean @default(false)
+ warehouseIds String[] @default([]) @map("warehouse_ids")
+ remoteStoreId String? @map("remote_store_id")
+ version Int @default(0)
+ pollSeconds Int @default(900) @map("poll_seconds")
+ staleSeconds Int @default(2700) @map("stale_seconds")
+ nextSyncAt DateTime @default(now()) @map("next_sync_at")
+ authFailed Boolean @default(false) @map("auth_failed")
+ lastSuccessAt DateTime? @map("last_success_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+ @@map("inventory_connection")
+}
+model InventoryMapping {
+ productId String @id @map("product_id") @db.Uuid
+ externalProductId String @unique @map("external_product_id")
+ externalSku String @unique @map("external_sku")
+ unitConfirmed Boolean @default(false) @map("unit_confirmed")
+ enabled Boolean @default(false)
+ paused Boolean @default(false)
+ version Int @default(0)
+ onHand Int? @map("on_hand")
+ available Int?
+ observedAt DateTime? @map("observed_at")
+ snapshotId String? @map("snapshot_id") @db.Uuid
+ issue String?
+ activatedAt DateTime? @map("activated_at")
+ activationReason String? @map("activation_reason")
+ updatedAt DateTime @updatedAt @map("updated_at")
+ product CatalogProduct @relation(fields:[productId],references:[id],onDelete:Restrict)
+ @@map("inventory_mapping")
+}
+model InventorySyncRun {
+ id String @id @default(uuid()) @db.Uuid
+ trigger String
+ productIds String[] @default([]) @map("product_ids")
+ status String @default("pending")
+ configVersion Int @map("config_version")
+ attempts Int @default(0)
+ nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
+ createdAt DateTime @default(now()) @map("created_at")
+ startedAt DateTime? @map("started_at")
+ completedAt DateTime? @map("completed_at")
+ lastError String? @map("last_error")
+ summary Json?
+ balances InventoryBalance[]
+ @@index([status,nextAttemptAt])
+ @@map("inventory_sync_run")
+}
+model InventoryBalance {
+ id String @id @default(uuid()) @db.Uuid
+ runId String @map("run_id") @db.Uuid
+ productId String @map("product_id") @db.Uuid
+ warehouseId String @map("warehouse_id")
+ locationId String @map("location_id")
+ onHand Int @map("on_hand")
+ available Int
+ run InventorySyncRun @relation(fields:[runId],references:[id],onDelete:Cascade)
+ @@unique([runId,productId,warehouseId,locationId])
+ @@map("inventory_balance")
+}
+model InventoryReservation {
+ id String @id @default(uuid()) @db.Uuid
+ orderId String @map("order_id") @db.Uuid
+ productId String @map("product_id") @db.Uuid
+ qty Int
+ state String @default("held")
+ snapshotId String? @map("snapshot_id") @db.Uuid
+ evidence Json?
+ updatedAt DateTime @updatedAt @map("updated_at")
+ order Order @relation(fields:[orderId],references:[id],onDelete:Restrict)
+ product CatalogProduct @relation(fields:[productId],references:[id],onDelete:Restrict)
+ @@unique([orderId,productId])
+ @@index([productId,state])
+ @@map("inventory_reservation")
+}
+model InventoryException {
+ id String @id @default(uuid()) @db.Uuid
+ key String @unique
+ kind String
+ productId String? @map("product_id") @db.Uuid
+ orderId String? @map("order_id") @db.Uuid
+ detail String
+ status String @default("open")
+ evidence Json?
+ createdAt DateTime @default(now()) @map("created_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+ resolvedAt DateTime? @map("resolved_at")
+ resolvedBy String? @map("resolved_by") @db.Uuid
+ reason String?
+ @@index([status,createdAt])
+ @@map("inventory_exception")
+}
+model InventoryOperation {
+ key String @id @db.Uuid
+ fingerprint String
+ result Json
+ createdAt DateTime @default(now()) @map("created_at")
+ @@map("inventory_operation")
 }

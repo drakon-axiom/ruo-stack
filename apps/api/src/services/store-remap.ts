@@ -1,3 +1,4 @@
+import {syncOrderInventory} from './inventory/availability.ts';
 import type { OrderBlocker, PrismaClient } from '@ruostack/db';
 import { AUDIT_ACTIONS } from '@ruostack/shared';
 import { writeAudit } from '../audit.ts';
@@ -46,6 +47,7 @@ export async function remapStoreOrder(
     // blocker that re-pricing set (none / awaiting_funds).
     const blocker: OrderBlocker = unmatched.length > 0 ? 'needs_mapping' : (current?.blocker ?? 'none');
     await tx.order.update({ where: { id: orderId }, data: { unmatchedSkus: unmatched, blocker } });
+    await syncOrderInventory(tx,orderId);
     await writeAudit(tx, {
       actorType: 'admin',
       actorId: adminId,

@@ -13,6 +13,7 @@ interface Order {
   brand_name: string;
   status: string;
   blocker: string;
+  inventory_state?: string;
   recipient: { name: string; city: string; state: string; zip: string };
   item_count: number;
   wallet_charge_cents: number;

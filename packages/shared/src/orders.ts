@@ -73,22 +73,25 @@ export function shipstationStatus(o: { status: string; blocker: string }): 'paid
 }
 
 /** Derived fulfillment state powering the status icon in brand + admin order lists. */
-export type FulfillmentState = 'awaiting_funds' | 'ready' | 'exported' | 'shipped' | 'delivered' | 'cancelled';
+export type FulfillmentState = 'awaiting_stock' | 'awaiting_funds' | 'ready' | 'exported' | 'shipped' | 'delivered' | 'cancelled';
 
 export function fulfillmentState(o: {
   status: string;
   blocker: string;
   exported_at?: string | null;
+  inventory_state?: string;
 }): FulfillmentState {
   if (o.status === 'cancelled') return 'cancelled';
   if (o.status === 'delivered') return 'delivered';
   if (o.status === 'shipped') return 'shipped';
   if (o.blocker === 'awaiting_funds') return 'awaiting_funds';
+  if (o.inventory_state === 'awaiting_stock') return 'awaiting_stock';
   if (o.exported_at) return 'exported';
   return 'ready';
 }
 
 export const FULFILLMENT_META: Record<FulfillmentState, { label: string; icon: string; tone: string }> = {
+  awaiting_stock: {label:'Awaiting stock',icon:'⚠',tone:'amber'},
   awaiting_funds: { label: 'Awaiting funds', icon: '⚠', tone: 'amber' },
   ready: { label: 'Ready', icon: '🕒', tone: 'slate' },
   exported: { label: 'At ShipStation', icon: '📦', tone: 'teal' },

@@ -1,3 +1,4 @@
+import {syncOrderInventory,inventoryAvailability} from '../services/inventory/availability.ts';
 import { releaseLotReservations } from '../services/lot-inventory.ts';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -126,6 +127,7 @@ export async function brandOrderRoutes(app: FastifyInstance): Promise<void> {
         },
         include: { items: true },
       });
+      await syncOrderInventory(tx,o.id,'reject');
       await writeAudit(tx, {
         actorType: 'brand',
         actorId: userId,
@@ -135,7 +137,7 @@ export async function brandOrderRoutes(app: FastifyInstance): Promise<void> {
         after: { wallet_charge_cents: walletCharge, blocker, items: lines.length },
         ip: req.ip,
       });
-      return o;
+      return tx.order.findUniqueOrThrow({where:{id:o.id},include:{items:true}});
     });
 
     return reply.code(201).send(serializeOrder(order));
@@ -160,12 +162,16 @@ export async function brandOrderRoutes(app: FastifyInstance): Promise<void> {
       wholesale += p[wf] * i.qty;
       return { qty: i.qty, weight: p.weight, length: p.length, width: p.width, height: p.height };
     });
+    const quantities=new Map<string,number>();for(const item of body.items)quantities.set(item.product_id,(quantities.get(item.product_id)??0)+item.qty);
+    const stock=await inventoryAvailability(prisma,[...quantities.keys()]);
+    const inventoryWarnings=[...quantities].filter(([id,qty])=>{const a=stock.get(id);return a?.managed&&(a.availableToOrder===null||qty>a.availableToOrder);}).map(([productId])=>({product_id:productId,message:'Inventory may be insufficient. Availability is verified when the order is saved.'}));
     const pricing = await resolveShippingPricing(prisma, brandId);
     const rules = await loadShippingRules(prisma);
     const parcel = deriveParcel(parcelItems, rules.boxes, loadConfig().SHIPPING_DIM_DIVISOR);
     const q = await priceShipping(prisma, plan, parcel, { toZip: body.zip, toState: body.state }, undefined, pricing, rules.mappings);
     return {
       plan,
+      inventory_warnings:inventoryWarnings,
       wholesale_cents: wholesale,
       shipping_source: q.source,
       shipping_options: q.options.map((o) => ({
@@ -243,6 +249,7 @@ export async function brandOrderRoutes(app: FastifyInstance): Promise<void> {
       });
       if (gate.count === 0) throw Conflict('not_cancellable', 'Order can no longer be cancelled — it may have shipped');
       await releaseLotReservations(tx,id,userId,`cancel:${id}`);
+      await syncOrderInventory(tx,id);
       await writeAudit(tx, {
         actorType: 'brand',
         actorId: userId,
@@ -262,6 +269,7 @@ type OrderRow = {
   status: string;
   blocker: string;
   source: string;
+  inventoryState?: string;
   recipientName: string;
   recipientEmail: string | null;
   address1: string;
@@ -290,6 +298,7 @@ function serializeOrder(o: OrderRow) {
     id: o.id,
     status: o.status,
     blocker: o.blocker,
+    inventory_state: o.inventoryState??'unmanaged',
     source: o.source,
     recipient: {
       name: o.recipientName,

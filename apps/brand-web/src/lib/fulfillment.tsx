@@ -15,6 +15,7 @@ const BADGE_TONE: Record<string, BadgeTone> = {
 export interface FulfillmentShape {
   status: string;
   blocker: string;
+  inventory_state?: string;
   exported_at: string | null;
 }
 

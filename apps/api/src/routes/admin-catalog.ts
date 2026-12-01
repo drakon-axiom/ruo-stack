@@ -1,3 +1,4 @@
+import {inventoryAvailability} from '../services/inventory/availability.ts';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
   AUDIT_ACTIONS,
@@ -48,7 +49,8 @@ export async function adminCatalogRoutes(app: FastifyInstance): Promise<void> {
       where: catalogListWhere(q),
       orderBy: { createdAt: 'desc' },
     });
-    return { products };
+    const inventory=await inventoryAvailability(prisma,products.map(p=>p.id));
+    return { products:products.map(p=>({...p,inventory:inventory.get(p.id)})) };
   });
 
   /**
@@ -99,7 +101,7 @@ export async function adminCatalogRoutes(app: FastifyInstance): Promise<void> {
     const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
     const product = await prisma.catalogProduct.findUnique({ where: { id } });
     if (!product) throw NotFound('Product not found');
-    return product;
+    return {...product,inventory:(await inventoryAvailability(prisma,[id])).get(id)};
   });
 
   // Create (SKU settable while unpublished).

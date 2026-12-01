@@ -45,6 +45,7 @@ const GROUPS: NavGroup[] = [
     items: [
       { to: '/brands', label: 'Brand Manager', icon: Store },
       { to: '/catalog', label: 'Catalog Manager', icon: FlaskConical },
+      { to: '/inventory', label: 'Inventory', icon: FlaskConical },
       { to: '/shipping-rules', label: 'Shipping Rules', icon: Ship },
       { to: '/store-match', label: 'Store Match', icon: GitCompareArrows },
     ],

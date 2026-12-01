@@ -1,3 +1,4 @@
+import {syncOrderInventory} from './inventory/availability.ts';
 import { randomUUID } from 'node:crypto';
 import { lockOrder, releaseLotReservations } from './lot-inventory.ts';
 import type { Prisma, PrismaClient } from '@ruostack/db';
@@ -62,7 +63,7 @@ export async function applyOrderEdit(
     if(original){if(usedSourceIds.has(original.id))throw BadRequest('duplicate_line','Order line identity reused');usedSourceIds.add(original.id);}
     if(order.source==='woocommerce'&&!sourceLines&&!original&&candidates.length>1)throw BadRequest('line_identity','Choose an explicit order item ID for duplicate SKU lines');
     const wooLineId='wooLineId' in i?i.wooLineId:original?.productId===i.product_id?original.wooLineId:null;
-    return { productId: i.product_id, qty: i.qty, unitWholesaleCents: p[wf], wooLineId };
+    return { productId: i.product_id, qty: i.qty, unitWholesaleCents: p[wf], fulfillmentSku:original?.fulfillmentSku, sellingUnit:original?.sellingUnit, wooLineId };
   });
   const wholesaleTotal = lines.reduce((s, l) => s + l.unitWholesaleCents * l.qty, 0);
 
@@ -134,6 +135,7 @@ export async function applyOrderEdit(
       },
       include: { items: true },
     });
+    await syncOrderInventory(tx,order.id,sourceLines?'hold':'reject');
     await writeAudit(tx, {
       actorType: actor.type,
       actorId: actor.id,
@@ -144,6 +146,6 @@ export async function applyOrderEdit(
       after: { wallet_charge_cents: walletCharge, items: lines.length, blocker, already_exported: !!order.exportedAt },
       ip: actor.ip ?? null,
     });
-    return updated;
+    return tx.order.findUniqueOrThrow({where:{id:updated.id},include:{items:true}});
   });
 }

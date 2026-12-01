@@ -1,7 +1,7 @@
 import type { CatalogProduct, CatalogStatus, PrismaClient } from '@ruostack/db';
 import { AUDIT_ACTIONS, type CatalogBulkAction } from '@ruostack/shared';
 import { writeAudit } from '../audit.ts';
-import { BadRequest, NotFound } from '../errors.ts';
+import { Conflict, BadRequest, NotFound } from '../errors.ts';
 import { onCatalogStockChanged } from '../hooks/catalog-stock.ts';
 
 /**
@@ -46,6 +46,7 @@ export async function applyCatalogLifecycle(
 
   switch (action) {
     case 'publish': {
+      if(existing.inventorySetupRequired&&(!existing.compound.trim()||Math.min(existing.wholesaleStarter,existing.wholesalePro,existing.wholesaleVolume,existing.suggestedRetail)<=0))throw Conflict('catalog_setup_required','Complete compound and pricing before publishing an imported product');
       if (existing.isPublished) return { product: existing, changed: false };
       const product = await prisma.$transaction(async (tx) => {
         const p = await tx.catalogProduct.update({ where: { id }, data: { isPublished: true } });

@@ -17,3 +17,4 @@ export * from './csv.ts';
 export * from './catalog-import.ts';
 
 export * from './coa.ts';
+export * from './inventory.js';

@@ -1,3 +1,4 @@
+import {inventoryAvailability} from '../services/inventory/availability.ts';
 import { availableProductUnits } from '../services/lot-inventory.ts';
 import type { PrismaClient, CatalogProduct } from '@ruostack/db';
 import { AUDIT_ACTIONS, isStoreSellable } from '@ruostack/shared';
@@ -22,7 +23,8 @@ export async function onCatalogStockChanged(product: CatalogProduct, strict=fals
   // Sellability, not raw stock state: an unpublished or archived product must be
   // out-of-stock in every store, and must STAY that way if someone later toggles
   // its stock status.
-  const inStock = isStoreSellable(product) && (!product.lotTracking || await availableProductUnits(prisma,product.id)>0);
+  const inventory=(await inventoryAvailability(prisma,[product.id])).get(product.id);
+  const inStock = (!inventory?.managed||(inventory.availableToOrder??0)>0) && isStoreSellable(product) && (!product.lotTracking || await availableProductUnits(prisma,product.id)>0);
   const conns = await prisma.brandStoreConnection.findMany({ where: { platform: 'woocommerce', status: {in: strict?['active','error']:['active']} } });
   if (conns.length === 0) return;
 

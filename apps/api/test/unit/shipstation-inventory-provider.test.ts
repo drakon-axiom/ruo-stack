@@ -16,4 +16,10 @@ describe('ShipStation inventory read boundary',()=>{
  it('limits body reads even without content length',async()=>{await expect(client(vi.fn(async()=>new Response('x'.repeat(2*1024*1024+1))) as typeof fetch).inventory('se-1')).rejects.toThrow();});
  it('rejects invalid warehouse identifiers without network access',async()=>{const f=vi.fn();await expect(client(f as typeof fetch).inventory('../bad')).rejects.toThrow();expect(f).not.toHaveBeenCalled();});
  it('keeps absent inventory empty rather than assuming tracked zero',async()=>{expect(await client(vi.fn(async()=>page('inventory',[])) as typeof fetch).inventory('se-1')).toEqual([]);});
+ it.each([null,undefined])('accepts the provider terminal next link %s',async href=>{const c=client(vi.fn(async()=>new Response(JSON.stringify({inventory_warehouses:[{inventory_warehouse_id:'se-249391',name:'Fulfillment Center'}],page:1,pages:1,total:1,links:{next:{href}}}))) as typeof fetch);expect(await c.warehouses()).toHaveLength(1);});
+
+ it('accepts legacy null bundle flags but detects component bundles',async()=>{const c=client(vi.fn(async()=>page('products',[{...product,is_bundle:null,bundle_components:[]},{...product,product_id:13,is_bundle:null,bundle_components:[{sku:'component'}]}])) as typeof fetch);expect((await c.products({})).products.map(p=>p.bundle)).toEqual([false,true]);});
+
+ it('lists missing-SKU products as needing review without hiding valid products',async()=>{const c=client(vi.fn(async()=>page('products',[product,{...product,product_id:13,sku:null}])) as typeof fetch);const rows=(await c.products({})).products;expect(rows).toHaveLength(2);expect(rows[1]?.issue).toBe('invalid_catalog_fields');});
+
 });

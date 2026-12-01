@@ -1,3 +1,4 @@
+import {syncOrderInventory} from './inventory/availability.ts';
 import type { BrandStoreConnection, PrismaClient } from '@ruostack/db';
 import { AUDIT_ACTIONS, wholesaleFieldFor } from '@ruostack/shared';
 import { writeAudit } from '../audit.ts';
@@ -192,6 +193,7 @@ export async function importWooOrder(
           ...(lines.length ? { items: { create: lines } } : {}),
         },
       });
+      await syncOrderInventory(tx,o.id);
       await writeAudit(tx, {
         actorType: 'system',
         actorId: null,

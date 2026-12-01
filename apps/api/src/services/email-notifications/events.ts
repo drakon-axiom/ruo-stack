@@ -5,6 +5,9 @@ import {EMAIL_TEMPLATES,type TemplateValues} from './templates.ts';
 export interface Rule {type:string;audiences:('ops'|'owner'|'admin'|'staff')[];surface:string}
 const rule=(type:string,audiences:Rule['audiences'],surface='brands'):Rule=>({type,audiences,surface});
 export const EVENT_RULES:Record<string,Rule[]>={
+ 'inventory.attention':[rule('inventory_attention_ops',['ops'],'catalog')],
+ 'inventory.recovered':[rule('inventory_recovered_ops',['ops'],'catalog')],
+ 'inventory.order_waiting':[rule('inventory_order_waiting',['owner','ops'],'fulfillment')],
  'brand.signup':[rule('customer_signup_ops',['ops']),rule('customer_welcome',['owner'])],
  'admin.created':[rule('admin_created_ops',['ops'],'admin_users')],
  'admin.onboarded':[rule('admin_onboarded_ops',['ops'],'admin_users')],
@@ -69,7 +72,7 @@ export async function dispatchNotificationEvent(db:PrismaClient,auth:AuthLookup,
  const owner=await db.brandMember.findFirst({where:{brandId,role:'owner',status:'active'},select:{userId:true}});
  if(owner){ownerId=owner.userId;const u=await auth.auth.admin.getUserById(owner.userId);if(u.error)throw Error('Recipient lookup failed');ownerEmail=u.data.user?.email;ownerName=String(u.data.user?.user_metadata?.full_name??'there');}}
  const facts=['status','role','plan','blocker','resolution','amount_cents','delta_cents','tracking_number'].filter(k=>after[k]!==undefined).map(k=>`${k.replaceAll('_',' ')}: ${String(after[k]).slice(0,300)}`);
- const details=[`Reference: ${target??event.id}`,...facts].join('\n');
+ const details=[`Reference: ${target??event.id}`,...facts,...(event.action.startsWith('inventory.')&&typeof after.detail==='string'?[after.detail.slice(0,1000)]:[])].join('\n');
  await db.$transaction(async tx=>{
   await tx.$queryRaw`SELECT id FROM notification_event WHERE id=${id}::uuid FOR UPDATE`;
   if((await tx.notificationEvent.findUniqueOrThrow({where:{id}})).status!=='pending')return;

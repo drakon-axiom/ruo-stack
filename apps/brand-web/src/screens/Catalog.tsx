@@ -1,3 +1,4 @@
+import {InventoryLabel,type CustomerInventory} from './inventory/InventoryLabel.js';
 import { CatalogLotCoas } from './coas/CatalogLotCoas.js';
 import { useEffect, useState } from 'react';
 import { DataTable, EmptyState, PageHeader, StatusPill, type Column } from '@ruostack/ui';
@@ -15,6 +16,8 @@ interface Product {
   retail_cents: number;
   retail_is_custom: boolean;
   lotCoas?: CatalogLotCoa[];
+  sellingUnit?:string;
+  inventory?:CustomerInventory;
 }
 
 const dollars = (c: number) => `$${(c / 100).toFixed(2)}`;
@@ -44,6 +47,7 @@ export function Catalog() {
     });
   }
   useEffect(load, []);
+  useEffect(()=>{const timer=setInterval(()=>{void api<{products:Product[]}>('/api/brand/catalog').then(r=>setProducts(r.products)).catch(()=>{});},60000);return()=>clearInterval(timer);},[]);
 
   async function commit(p: Product) {
     const val = draft[p.id] ?? '';
@@ -92,6 +96,7 @@ export function Catalog() {
       mono: true,
       cell: (p) => margin(p.wholesale_cents, Math.round(parseFloat(draft[p.id] || '0') * 100)),
     },
+    {key:'inventory',header:'Available',cell:p=><InventoryLabel inventory={p.inventory} unit={p.sellingUnit}/>},
     { key: 'status', header: 'Status', cell: (p) => <StatusPill value={p.status} /> },
     { key: 'coas', header: 'Certificates', cell: (p) => <CatalogLotCoas reports={p.lotCoas ?? []} /> },
   ];

@@ -1,3 +1,4 @@
+import {syncOrderInventory} from './inventory/availability.ts';
 import type { Claim, PrismaClient } from '@ruostack/db';
 import { AUDIT_ACTIONS, type ClaimResolution } from '@ruostack/shared';
 import { writeAudit } from '../audit.ts';
@@ -97,6 +98,7 @@ export async function resolveClaim(prisma: PrismaClient, claimId: string, input:
           items: { create: o.items.map((i) => ({ productId: i.productId, qty: i.qty, unitWholesaleCents: comp ? 0 : i.unitWholesaleCents })) },
         },
       });
+      await syncOrderInventory(tx,created.id);
       reshipOrderId = created.id;
     }
 

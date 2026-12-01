@@ -1,3 +1,4 @@
+import {applyInventoryAvailability} from '../services/inventory/availability.ts';
 import {applyLotAvailability} from '../services/lot-inventory.ts';
 import type { FastifyInstance } from 'fastify';
 import type { BrandStoreConnection } from '@ruostack/db';
@@ -222,7 +223,7 @@ export async function brandStoreRoutes(app: FastifyInstance): Promise<void> {
       prisma.brandProductPrice.findMany({ where: { brandId }, select: { productId: true, retailCents: true } }),
     ]);
     const retail = new Map(prices.map((p) => [p.productId, p.retailCents]));
-    return (await applyLotAvailability(prisma,products)).map((p) => ({
+    return (await applyInventoryAvailability(prisma,await applyLotAvailability(prisma,products))).map((p) => ({
       id: p.id,
       canonicalSku: p.canonicalSku,
       name: p.name,

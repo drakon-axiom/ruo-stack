@@ -1,3 +1,4 @@
+import {syncOrderInventory} from '../services/inventory/availability.ts';
 import {prepareShipstationExport} from '../services/shipstation-export.ts';
 import { enqueueCoaWriteback } from '../services/coa-outbox.ts';
 import { consumeConfirmedOrderLots } from '../services/order-lots.ts';
@@ -173,6 +174,7 @@ export async function shipstationCustomStoreRoutes(app: FastifyInstance): Promis
         },
       });
       if (g.count === 0) return null;
+      await syncOrderInventory(tx,order.id);
       await enqueueCoaWriteback(tx,'shipment',order.id,`shipment:${order.id}`);
       return tx.order.findUniqueOrThrow({ where: { id: order.id } });
     });
@@ -287,7 +289,7 @@ type ExportOrder = {
   boxWidthIn: number | null;
   boxHeightIn: number | null;
   brand: { brandName: string };
-  items: { qty: number; unitWholesaleCents: number; product: { canonicalSku: string; name: string; weight: number | null } }[];
+  items: { fulfillmentSku?:string|null; qty: number; unitWholesaleCents: number; product: { canonicalSku: string; name: string; weight: number | null } }[];
 };
 
 function buildOrderXml(o: ExportOrder): string {
@@ -300,7 +302,7 @@ function buildOrderXml(o: ExportOrder): string {
   const items = o.items
     .map(
       (it) => `      <Item>
-        <SKU>${cdata(it.product.canonicalSku)}</SKU>
+        <SKU>${cdata(it.fulfillmentSku??it.product.canonicalSku)}</SKU>
         <Name>${cdata(it.product.name)}</Name>
         <Quantity>${it.qty}</Quantity>
         <UnitPrice>${money(it.unitWholesaleCents)}</UnitPrice>${
