@@ -377,6 +377,7 @@ model CatalogProduct {
   lotTracking Boolean @default(false) @map("lot_tracking")
   lots ProductLot[]
   coaDocuments CoaDocument[]
+  coaCoverage CoaCoverageBatch[]
   brandPrices   BrandProductPrice[]
   orderItems    OrderItem[]
   aliases       ProductAlias[]
@@ -1032,9 +1033,10 @@ model CoaRevision {
  filename String
  sizeBytes Int @map("size_bytes")
  sha256 String?
- lab String
- reportNumber String @map("report_number")
- testDate DateTime @map("test_date") @db.Date
+ lab String?
+ reportNumber String? @map("report_number")
+ title String?
+ testDate DateTime? @map("test_date") @db.Date
  status String @default("draft")
  uploadedBy String @map("uploaded_by") @db.Uuid
  reviewedBy String? @map("reviewed_by") @db.Uuid
@@ -1042,6 +1044,7 @@ model CoaRevision {
  publishedAt DateTime? @map("published_at")
  withdrawalReason String? @map("withdrawal_reason")
  createdAt DateTime @default(now()) @map("created_at")
+ coverage CoaCoverageBatch[]
  lots ProductLot[]
  allocations OrderLotAllocation[]
  amendments LotAllocationAmendment[]
@@ -1063,6 +1066,7 @@ model ProductLot {
  reserved Int @default(0)
  product CatalogProduct @relation(fields:[productId],references:[id],onDelete:Restrict)
  coaRevision CoaRevision @relation(fields:[coaRevisionId],references:[id],onDelete:Restrict)
+ coverage CoaCoverageBatch?
  movements LotMovement[]
  allocations OrderLotAllocation[]
  amendments LotAllocationAmendment[]
@@ -1309,4 +1313,75 @@ model InventoryOperation {
  result Json
  createdAt DateTime @default(now()) @map("created_at")
  @@map("inventory_operation")
+}
+
+model CoaCoverageBatch {
+ id String @id @default(uuid()) @db.Uuid
+ productId String @map("product_id") @db.Uuid
+ revisionId String @map("revision_id") @db.Uuid
+ physicalLotId String? @unique @map("physical_lot_id") @db.Uuid
+ internalReference String @unique @default(uuid()) @map("internal_reference") @db.Uuid
+ covered Int
+ remaining Int
+ lotCode String? @map("lot_code")
+ expiresAt DateTime? @map("expires_at")
+ state String @default("active")
+ snapshotId String? @map("snapshot_id") @db.Uuid
+ baseline Int?
+ mappingVersion Int? @map("mapping_version")
+ version Int @default(0)
+ createdBy String? @map("created_by") @db.Uuid
+ createdAt DateTime @default(now()) @map("created_at")
+ updatedAt DateTime @updatedAt @map("updated_at")
+ product CatalogProduct @relation(fields:[productId],references:[id],onDelete:Restrict)
+ revision CoaRevision @relation(fields:[revisionId],references:[id],onDelete:Restrict)
+ physicalLot ProductLot? @relation(fields:[physicalLotId],references:[id],onDelete:Restrict)
+ movements CoaCoverageMovement[]
+ @@index([productId,state])
+ @@map("coa_coverage_batch")
+}
+model CoaCoverageMovement {
+ id String @id @default(uuid()) @db.Uuid
+ batchId String @map("batch_id") @db.Uuid
+ operationKey String @map("operation_key")
+ kind String
+ before Int?
+ after Int?
+ reason String
+ actorId String? @map("actor_id") @db.Uuid
+ createdAt DateTime @default(now()) @map("created_at")
+ batch CoaCoverageBatch @relation(fields:[batchId],references:[id],onDelete:Restrict)
+ @@unique([batchId,operationKey])
+ @@map("coa_coverage_movement")
+}
+model CoaSaveIntent {
+ id String @id @default(uuid()) @db.Uuid
+ actorId String @map("actor_id") @db.Uuid
+ productId String? @map("product_id") @db.Uuid
+ status String @default("open")
+ expiresAt DateTime @map("expires_at")
+ createdAt DateTime @default(now()) @map("created_at")
+ uploads CoaSaveUpload[]
+ @@map("coa_save_intent")
+}
+model CoaSaveUpload {
+ id String @id @default(uuid()) @db.Uuid
+ intentId String @map("intent_id") @db.Uuid
+ uploadKey String @unique @map("upload_key")
+ finalKey String @unique @map("final_key")
+ filename String
+ sizeBytes Int @map("size_bytes")
+ sha256 String?
+ status String @default("pending")
+ cleanedAt DateTime? @map("cleaned_at")
+ intent CoaSaveIntent @relation(fields:[intentId],references:[id],onDelete:Restrict)
+ @@map("coa_save_upload")
+}
+model CoaSaveOperation {
+ key String @id @db.Uuid
+ actorId String @map("actor_id") @db.Uuid
+ fingerprint String
+ result Json
+ createdAt DateTime @default(now()) @map("created_at")
+ @@map("coa_save_operation")
 }

@@ -1,3 +1,4 @@
+import { reconcileCoverage } from '../coa-coverage.ts';
 import { cleanupInventoryHistory } from './retention.ts';
 import type { PrismaClient, Prisma } from '@ruostack/db';
 import {
@@ -190,6 +191,7 @@ export async function performInventorySync(
                 issue: null,
               },
             });
+            await reconcileCoverage(tx, m.productId, onHand, id, m.version);
             await tx.inventoryBalance.createMany({
               data: rows.map((b) => ({
                 runId: id,

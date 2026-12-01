@@ -18,3 +18,5 @@ export * from './catalog-import.ts';
 
 export * from './coa.ts';
 export * from './inventory.ts';
+
+export * from './coa-coverage.ts';

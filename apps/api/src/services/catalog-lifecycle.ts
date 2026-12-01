@@ -1,3 +1,5 @@
+import { publishCoverage } from './coa-coverage.ts';
+import { lockProducts } from './lot-inventory.ts';
 import type { CatalogProduct, CatalogStatus, PrismaClient } from '@ruostack/db';
 import { AUDIT_ACTIONS, type CatalogBulkAction } from '@ruostack/shared';
 import { writeAudit } from '../audit.ts';
@@ -46,10 +48,28 @@ export async function applyCatalogLifecycle(
 
   switch (action) {
     case 'publish': {
-      if(existing.inventorySetupRequired&&(!existing.compound.trim()||Math.min(existing.wholesaleStarter,existing.wholesalePro,existing.wholesaleVolume,existing.suggestedRetail)<=0))throw Conflict('catalog_setup_required','Complete compound and pricing before publishing an imported product');
+      if (
+        existing.inventorySetupRequired &&
+        (!existing.compound.trim() ||
+          Math.min(
+            existing.wholesaleStarter,
+            existing.wholesalePro,
+            existing.wholesaleVolume,
+            existing.suggestedRetail,
+          ) <= 0)
+      )
+        throw Conflict(
+          'catalog_setup_required',
+          'Complete compound and pricing before publishing an imported product',
+        );
       if (existing.isPublished) return { product: existing, changed: false };
       const product = await prisma.$transaction(async (tx) => {
-        const p = await tx.catalogProduct.update({ where: { id }, data: { isPublished: true } });
+        await lockProducts(tx, [id]);
+        await publishCoverage(tx, id, ctx.adminUserId);
+        const p = await tx.catalogProduct.update({
+          where: { id },
+          data: { isPublished: true },
+        });
         await writeAudit(tx, {
           actorType: 'admin',
           actorId: ctx.adminUserId,
@@ -67,12 +87,16 @@ export async function applyCatalogLifecycle(
     }
 
     case 'set_stock': {
-      if (!status) throw BadRequest('status_required', 'A stock status is required');
+      if (!status)
+        throw BadRequest('status_required', 'A stock status is required');
       // No idempotent short-circuit: the single-item route always writes and
       // always pushes, which re-asserts storefront state for a store that
       // missed an earlier push.
       const product = await prisma.$transaction(async (tx) => {
-        const p = await tx.catalogProduct.update({ where: { id }, data: { status } });
+        const p = await tx.catalogProduct.update({
+          where: { id },
+          data: { status },
+        });
         await writeAudit(tx, {
           actorType: 'admin',
           actorId: ctx.adminUserId,
@@ -133,7 +157,11 @@ export async function applyCatalogLifecycle(
           action: AUDIT_ACTIONS.catalogArchived,
           targetType: 'catalog_product',
           targetId: id,
-          before: { archived: false, status: existing.status, is_published: existing.isPublished },
+          before: {
+            archived: false,
+            status: existing.status,
+            is_published: existing.isPublished,
+          },
           after: { archived: true },
           ip: ctx.ip,
         });
@@ -159,7 +187,11 @@ export async function applyCatalogLifecycle(
           targetType: 'catalog_product',
           targetId: id,
           before: { archived: true },
-          after: { archived: false, status: p.status, is_published: p.isPublished },
+          after: {
+            archived: false,
+            status: p.status,
+            is_published: p.isPublished,
+          },
           ip: ctx.ip,
         });
         return p;

@@ -2,7 +2,7 @@
 
 > For agentic workers: Use `superpowers:executing-plans` to implement this plan task by task. Complete focused regression tests and reviewable commits before advancing. Preserve shipped-order evidence throughout migration.
 
-**Status:** Implementation handoff; no implementation performed by writing this document.
+**Status:** Implemented on `feat/simple-coa`; release verification and independent review in progress. See `docs/coa-coverage-operations.md`.
 **Date:** 2026-11-30
 **Goal:** An authorized admin attaches a PDF, enters covered quantity, and saves the product; validation, publication and batch association happen behind that single action.
 **Architecture:** ShipStation owns physical stock. Certificate coverage describes portions of that stock, independently of evidence identifying which physical lot shipped. Reuse existing COA storage, immutable revisions, public links, audits and writeback infrastructure.
@@ -71,13 +71,13 @@ Show coverage, not a claim that all covered units are free of reservations. Orde
 
 ## Task 1 — Coverage model and compatibility
 
-- [ ] Add a certificate coverage batch: product, immutable COA revision, covered/remaining quantity, generated internal reference, optional physical lot code and expiry, active/exhausted/withdrawn/needs-reconciliation state, inventory baseline/version, optimistic edit version, and optional existing physical-lot link.
-- [ ] Add audited coverage movements with idempotency identities for adjustments and known depletion. Keep history rather than overwriting evidence.
-- [ ] Reuse CoaDocument/CoaRevision; make laboratory/test-date metadata optional for the simplified flow and update every serializer, public page, admin/customer display and filter accordingly. Preserve existing populated values.
-- [ ] Default display title to filename. Do not manufacture a laboratory report number, lab name, test date, or physical lot code.
-- [ ] Represent the automatically created record as a coverage batch/internal lot. Only explicitly supplied or warehouse-evidenced physical lot identity can support a shipment-specific assertion.
-- [ ] Do not enable strict lot tracking on attachment. Link existing structured lots into coverage without copying their balances into a second independent stock authority.
-- [ ] Add compatibility tests for existing reports, nullable metadata, strict products, old public IDs, shipped allocations, amendments and cross-product boundaries.
+- [x] Add a certificate coverage batch: product, immutable COA revision, covered/remaining quantity, generated internal reference, optional physical lot code and expiry, active/exhausted/withdrawn/needs-reconciliation state, inventory baseline/version, optimistic edit version, and optional existing physical-lot link.
+- [x] Add audited coverage movements with idempotency identities for adjustments and known depletion. Keep history rather than overwriting evidence.
+- [x] Reuse CoaDocument/CoaRevision; make laboratory/test-date metadata optional for the simplified flow and update every serializer, public page, admin/customer display and filter accordingly. Preserve existing populated values.
+- [x] Default display title to filename. Do not manufacture a laboratory report number, lab name, test date, or physical lot code.
+- [x] Represent the automatically created record as a coverage batch/internal lot. Only explicitly supplied or warehouse-evidenced physical lot identity can support a shipment-specific assertion.
+- [x] Do not enable strict lot tracking on attachment. Link existing structured lots into coverage without copying their balances into a second independent stock authority.
+- [x] Add compatibility tests for existing reports, nullable metadata, strict products, old public IDs, shipped allocations, amendments and cross-product boundaries.
 
 **Deliverable:** Product coverage can exist independently of strict physical-lot fulfillment without losing historical records.
 
@@ -87,26 +87,26 @@ Add an upload/save-intent API and aggregate catalog save for product fields plus
 
 Save input carries an idempotency key, product/edit version, inventory snapshot version, staged upload IDs or existing same-product revision IDs, coverage quantities and optional metadata. Return saved product, effective coverage summary and downstream delivery state.
 
-- [ ] Validate permissions, product/save-intent ownership, file type/size/content, quantities, revision ownership and edit versions server-side. Do not trust storage keys supplied by the browser.
-- [ ] Stage/verify the PDF and create an immutable final object before the database commit. Keep existing 10 MiB limit, hashes and PDF content checks; invalid files cannot reach publication.
-- [ ] In one coordinated database transaction lock product/coverage, validate the inventory baseline, and commit product fields, document/revision records, coverage batches, audit events and outbox jobs.
-- [ ] For a published product, record the admin's approval/publication action and expose the validated report after commit. For a draft product, keep the report nonpublic and automatically publish it with the later product publication action.
-- [ ] Preserve staged retry identity after network/storage failures. Same key with same request replays the result; same key with different content returns a conflict. Duplicate clicks cannot create duplicate batches or increase coverage twice.
-- [ ] Handle storage/database non-atomicity explicitly: check references before removing an object after an ambiguous commit, and clean only confirmed unreferenced abandoned staging objects.
-- [ ] Failed saves preserve the prior published state and editable inputs. Show field-specific errors and a retry action; do not claim a partial product save succeeded.
-- [ ] Test new/existing products, failed validation, rollback, storage outage, lost responses, upload expiry, repeated clicks, conflicting edits and unauthorized save-intent reuse.
+- [x] Validate permissions, product/save-intent ownership, file type/size/content, quantities, revision ownership and edit versions server-side. Do not trust storage keys supplied by the browser.
+- [x] Stage/verify the PDF and create an immutable final object before the database commit. Keep existing 10 MiB limit, hashes and PDF content checks; invalid files cannot reach publication.
+- [x] In one coordinated database transaction lock product/coverage, validate the inventory baseline, and commit product fields, document/revision records, coverage batches, audit events and outbox jobs.
+- [x] For a published product, record the admin's approval/publication action and expose the validated report after commit. For a draft product, keep the report nonpublic and automatically publish it with the later product publication action.
+- [x] Preserve staged retry identity after network/storage failures. Same key with same request replays the result; same key with different content returns a conflict. Duplicate clicks cannot create duplicate batches or increase coverage twice.
+- [x] Handle storage/database non-atomicity explicitly: check references before removing an object after an ambiguous commit, and clean only confirmed unreferenced abandoned staging objects.
+- [x] Failed saves preserve the prior published state and editable inputs. Show field-specific errors and a retry action; do not claim a partial product save succeeded.
+- [x] Test new/existing products, failed validation, rollback, storage outage, lost responses, upload expiry, repeated clicks, conflicting edits and unauthorized save-intent reuse.
 
 **Deliverable:** A single successful Save makes an attached report visible on a published product without separate lifecycle actions.
 
 ## Task 3 — Quantity rules and reconciliation
 
-- [ ] Require positive whole quantities in the product's confirmed selling unit. Total active coverage cannot exceed the latest reconciled on-hand balance. Coverage quantities describe distinct stock portions; overlapping multiple reports on the same units is out of scope.
-- [ ] Permit partial coverage and show covered/uncovered counts. It does not block sales.
-- [ ] Reject stale inventory/edit versions with a refresh/conflict response; retain the entered form rather than silently changing its quantities. If inventory is unavailable, permit staging the upload but not publishing an unsupported quantitative coverage assertion.
-- [ ] Deduplicate identical same-product PDF content where appropriate. Reusing a revision does not implicitly add quantity; quantity changes remain explicit and audited.
-- [ ] Coordinate saves and inventory changes under product locking/versioning so concurrent uploads cannot both consume the same uncovered capacity.
-- [ ] Integrate only known, idempotent physical-lot shipment evidence with batch depletion. Never subtract both a coverage movement and the same existing physical-lot movement twice.
-- [ ] Preserve existing verified commitments: edits cannot reduce a batch below its committed quantity or alter shipped evidence.
+- [x] Require positive whole quantities in the product's confirmed selling unit. Total active coverage cannot exceed the latest reconciled on-hand balance. Coverage quantities describe distinct stock portions; overlapping multiple reports on the same units is out of scope.
+- [x] Permit partial coverage and show covered/uncovered counts. It does not block sales.
+- [x] Reject stale inventory/edit versions with a refresh/conflict response; retain the entered form rather than silently changing its quantities. If inventory is unavailable, permit staging the upload but not publishing an unsupported quantitative coverage assertion.
+- [x] Deduplicate identical same-product PDF content where appropriate. Reusing a revision does not implicitly add quantity; quantity changes remain explicit and audited.
+- [x] Coordinate saves and inventory changes under product locking/versioning so concurrent uploads cannot both consume the same uncovered capacity.
+- [x] Integrate only known, idempotent physical-lot shipment evidence with batch depletion. Never subtract both a coverage movement and the same existing physical-lot movement twice.
+- [x] Preserve existing verified commitments: edits cannot reduce a batch below its committed quantity or alter shipped evidence.
 
 Stock-change rules:
 
@@ -120,9 +120,9 @@ Stock-change rules:
 | Replacement report | New revision covers remaining stock; earlier shipment records keep their original evidence |
 | Withdrawal or expiry | Remove from current usable coverage and retain status/history notices |
 
-- [ ] Keep valid published PDFs accessible when quantities are uncertain. Suppress unsupported per-batch counts and display **COA quantities are being reconciled**.
-- [ ] Add one repair screen comparing source on-hand with coverage rows. Allow corrected remaining quantities, exhausted-batch archival and new coverage in one save with a reason. An acknowledgment cannot clear an unresolved balance discrepancy.
-- [ ] Test 500 units split 200/300, partial coverage, over-coverage, concurrent saves, incoming stock, source decreases, returns, ambiguous batches, replacements, withdrawals and duplicate shipment evidence.
+- [x] Keep valid published PDFs accessible when quantities are uncertain. Suppress unsupported per-batch counts and display **COA quantities are being reconciled**.
+- [x] Add one repair screen comparing source on-hand with coverage rows. Allow corrected remaining quantities, exhausted-batch archival and new coverage in one save with a reason. An acknowledgment cannot clear an unresolved balance discrepancy.
+- [x] Test 500 units split 200/300, partial coverage, over-coverage, concurrent saves, incoming stock, source decreases, returns, ambiguous batches, replacements, withdrawals and duplicate shipment evidence.
 
 **Deliverable:** Coverage stays explainable without changing actual stock or pretending to know a physical batch.
 
@@ -130,28 +130,28 @@ Stock-change rules:
 
 Extend the existing customer catalog response with inventory freshness/availability, coverage state/uncovered quantity, current reports, nullable quantity claims, view/download routes, optional metadata and selling-unit labels. Keep private storage identifiers out of customer DTOs.
 
-- [ ] Remove the strict lot-tracking prerequisite for displaying a newly attached catalog COA. Existing strict traceability restrictions still govern their own fulfillment paths.
-- [ ] Distinguish messages: **COA not yet available**, **Some inventory is awaiting COA coverage**, **COA quantities are being reconciled**, and **Out of stock**.
-- [ ] Display both reports for the 200/300 example. Deduplicate a report covering multiple batches and show a breakdown only when supported by current evidence.
-- [ ] Keep current/recent product reports accessible during temporary out-of-stock periods; exhausted reports move to history. Stock availability and PDF availability are different states.
-- [ ] Never label catalog coverage as proof of which report accompanied a shipment. Preserve tenant-scoped order downloads, exact historical revisions, amendment history and withdrawal notices.
-- [ ] Update public product certificate pages and storefront COA metadata to use the same coverage projection, without overwriting merchant descriptions.
-- [ ] Test catalog visibility without strict tracking, optional metadata, stale/uncertain quantities, zero stock, duplicate report aggregation, historical orders and withdrawn PDFs.
+- [x] Remove the strict lot-tracking prerequisite for displaying a newly attached catalog COA. Existing strict traceability restrictions still govern their own fulfillment paths.
+- [x] Distinguish messages: **COA not yet available**, **Some inventory is awaiting COA coverage**, **COA quantities are being reconciled**, and **Out of stock**.
+- [x] Display both reports for the 200/300 example. Deduplicate a report covering multiple batches and show a breakdown only when supported by current evidence.
+- [x] Keep current/recent product reports accessible during temporary out-of-stock periods; exhausted reports move to history. Stock availability and PDF availability are different states.
+- [x] Never label catalog coverage as proof of which report accompanied a shipment. Preserve tenant-scoped order downloads, exact historical revisions, amendment history and withdrawal notices.
+- [x] Update public product certificate pages and storefront COA metadata to use the same coverage projection, without overwriting merchant descriptions.
+- [x] Test catalog visibility without strict tracking, optional metadata, stale/uncertain quantities, zero stock, duplicate report aggregation, historical orders and withdrawn PDFs.
 
 **Deliverable:** Customers find the PDFs on the Research Peptides item line without understanding the internal lot workflow.
 
 ## Task 5 — Editor UX, security, failures and operations
 
-- [ ] Implement attach/select existing PDF, quantity fields, optional details, preview, progress, per-file retry, unsaved-change protection and one Save product action. Preserve inputs on conflicts and errors.
-- [ ] Keep advanced/history controls for withdrawals, strict lots and corrections; removing an unsaved row is different from withdrawing a previously published report.
-- [ ] Make layouts responsive and keyboard accessible with meaningful labels, focus management and non-color-only status indicators. Show unit labels beside every quantity.
-- [ ] Enforce existing catalog write roles for publication/withdrawal. Validate same-product revision associations server-side, escape metadata, and never fetch arbitrary legacy URLs automatically.
-- [ ] Preserve private storage, short-lived scoped uploads/downloads, immutable final objects, PDF-only checks and isolated PDF delivery. Draft/abandoned uploads cannot be accessed through public routes.
-- [ ] Revalidate publication/withdrawal when serving certificate routes. Preserve historical withdrawal notices and existing signed-URL lifetime behavior; do not promise instantaneous invalidation of an already issued URL.
-- [ ] Audit aggregate save, publication, coverage changes, withdrawal and reconciliation with actor/reason/version.
-- [ ] Reuse durable writeback for storefront updates. Show **Saved; storefront update pending** when portal save succeeds but downstream delivery fails; do not undo the saved certificate.
-- [ ] Reuse the inventory exception workbench for coverage drift and existing notification outbox for actionable operational alerts, with deduplication. Missing COAs do not generate repeated customer emails or block orders.
-- [ ] Browser-test one-save success, multi-PDF coverage, conflict/retry, mobile/keyboard flows and customer view/download. Test role/tenant isolation, cross-product attachment attempts, malformed files and escaped filenames.
+- [x] Implement attach/select existing PDF, quantity fields, optional details, preview, progress, per-file retry, unsaved-change protection and one Save product action. Preserve inputs on conflicts and errors.
+- [x] Keep advanced/history controls for withdrawals, strict lots and corrections; removing an unsaved row is different from withdrawing a previously published report.
+- [x] Make layouts responsive and keyboard accessible with meaningful labels, focus management and non-color-only status indicators. Show unit labels beside every quantity.
+- [x] Enforce existing catalog write roles for publication/withdrawal. Validate same-product revision associations server-side, escape metadata, and never fetch arbitrary legacy URLs automatically.
+- [x] Preserve private storage, short-lived scoped uploads/downloads, immutable final objects, PDF-only checks and isolated PDF delivery. Draft/abandoned uploads cannot be accessed through public routes.
+- [x] Revalidate publication/withdrawal when serving certificate routes. Preserve historical withdrawal notices and existing signed-URL lifetime behavior; do not promise instantaneous invalidation of an already issued URL.
+- [x] Audit aggregate save, publication, coverage changes, withdrawal and reconciliation with actor/reason/version.
+- [x] Reuse durable writeback for storefront updates. Show **Saved; storefront update pending** when portal save succeeds but downstream delivery fails; do not undo the saved certificate.
+- [x] Reuse the inventory exception workbench for coverage drift and existing notification outbox for actionable operational alerts, with deduplication. Missing COAs do not generate repeated customer emails or block orders.
+- [x] Browser-test one-save success, multi-PDF coverage, conflict/retry, mobile/keyboard flows and customer view/download. Test role/tenant isolation, cross-product attachment attempts, malformed files and escaped filenames.
 
 ## Rollout and acceptance
 

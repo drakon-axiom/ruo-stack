@@ -1,29 +1,79 @@
+import { coverageSummary } from '../services/coa-coverage.ts';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getClients } from '../clients.ts';
 import { NotFound, HttpError } from '../errors.ts';
 import { readPublicCoa } from '../services/coa-views.ts';
 import { coaStorage } from '../services/coa-storage.ts';
-const escape=(s:string)=>s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
-const html=(body:string)=>`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Certificate of Analysis</title><main>${body}</main></html>`;
-export async function publicCoaRoutes(app:FastifyInstance){
- const {prisma}=getClients();const params=z.object({publicId:z.string().uuid()});
- app.addHook('onSend',async(req,reply,payload)=>{if(req.url.startsWith('/coa/'))reply.header('cache-control','no-store').header('x-content-type-options','nosniff').header('content-security-policy',"default-src 'none'; frame-ancestors 'none'; base-uri 'none'");return payload;});
- app.get('/coa/:publicId',async(req,reply)=>{
- const {publicId}=params.parse(req.params);const doc=await readPublicCoa(prisma,publicId);
- if(req.headers.accept?.includes('application/json'))return doc;
- return reply.type('text/html').send(html(`<h1>${escape(doc.product)}</h1><p>Report ${escape(doc.reportNumber)} · ${escape(doc.lab)} · ${doc.testDate}</p><p>Status: ${doc.status}</p>${doc.status==='withdrawn'?'<p>This report has been withdrawn. Contact the supplier.</p>':`<a href="/coa/${publicId}/download">Download PDF</a>`}<p>This is a product certificate reference. An order’s actual lot assignment is shown in its order details.</p>`));
- });
- // Both actions recheck publication; signed URLs expire after five minutes.
- for(const action of ['view','download'] as const){
- app.get(`/coa/:publicId/${action}`,async(req,reply)=>{
- const {publicId}=params.parse(req.params);const doc=await readPublicCoa(prisma,publicId);if(doc.status!=='published')throw new HttpError(410,'withdrawn','Certificate withdrawn');
- const row=await prisma.coaRevision.findUniqueOrThrow({where:{publicId}});if(!row.objectKey||row.status!=='published')throw NotFound();return reply.redirect(await coaStorage().signDownload(row.objectKey,300,action==='download'));
- });
- }
- app.get('/coa/products/:publicId',async(req,reply)=>{
- const {publicId}=params.parse(req.params);const p=await prisma.catalogProduct.findFirst({where:{id:publicId,isPublished:true,archived:false}});if(!p)throw NotFound();
- const docs=await prisma.coaRevision.findMany({where:{document:{productId:p.id},status:'published'},orderBy:{createdAt:'desc'},take:100,include:{lots:{where:{state:'released',OR:[{expiresAt:null},{expiresAt:{gt:new Date()}}]},select:{lotCode:true}}}});
- return reply.type('text/html').send(html(`<h1>${escape(p.name)} — certificate references</h1><p>These reports are references. The lots shipped with an order appear on that order.</p><ul>${docs.map(d=>`<li><a href="/coa/${d.publicId}">${escape(d.reportNumber)}</a> · ${d.testDate.toISOString().slice(0,10)}${d.lots.length?` · Lots ${d.lots.map(l=>escape(l.lotCode)).join(', ')}`:''}</li>`).join('')}</ul>`));
- });
+const escape = (s: string | null) =>
+  (s ?? 'Not provided').replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[
+        c
+      ]!,
+  );
+const html = (body: string) =>
+  `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Certificate of Analysis</title><main>${body}</main></html>`;
+export async function publicCoaRoutes(app: FastifyInstance) {
+  const { prisma } = getClients();
+  const params = z.object({ publicId: z.string().uuid() });
+  app.addHook('onSend', async (req, reply, payload) => {
+    if (req.url.startsWith('/coa/'))
+      reply
+        .header('cache-control', 'no-store')
+        .header('x-content-type-options', 'nosniff')
+        .header(
+          'content-security-policy',
+          "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+        );
+    return payload;
+  });
+  app.get('/coa/:publicId', async (req, reply) => {
+    const { publicId } = params.parse(req.params);
+    const doc = await readPublicCoa(prisma, publicId);
+    if (req.headers.accept?.includes('application/json')) return doc;
+    return reply
+      .type('text/html')
+      .send(
+        html(
+          `<h1>${escape(doc.product)}</h1><p>${escape(doc.title)} · ${escape(doc.lab)} · ${doc.testDate ?? 'Date not provided'}</p><p>Status: ${doc.status}</p>${doc.status === 'withdrawn' ? '<p>This report has been withdrawn. Contact the supplier.</p>' : `<a href="/coa/${publicId}/download">Download PDF</a>`}<p>This is a product certificate reference. An order’s actual lot assignment is shown in its order details.</p>`,
+        ),
+      );
+  });
+  // Both actions recheck publication; signed URLs expire after five minutes.
+  for (const action of ['view', 'download'] as const) {
+    app.get(`/coa/:publicId/${action}`, async (req, reply) => {
+      const { publicId } = params.parse(req.params);
+      const doc = await readPublicCoa(prisma, publicId);
+      if (doc.status !== 'published')
+        throw new HttpError(410, 'withdrawn', 'Certificate withdrawn');
+      const row = await prisma.coaRevision.findUniqueOrThrow({
+        where: { publicId },
+      });
+      if (!row.objectKey || row.status !== 'published') throw NotFound();
+      return reply.redirect(
+        await coaStorage().signDownload(
+          row.objectKey,
+          300,
+          action === 'download',
+        ),
+      );
+    });
+  }
+  app.get('/coa/products/:publicId', async (req, reply) => {
+    const { publicId } = params.parse(req.params);
+    const p = await prisma.catalogProduct.findFirst({
+      where: { id: publicId, isPublished: true, archived: false },
+    });
+    if (!p) throw NotFound();
+    const coverage = await coverageSummary(prisma, p.id);
+    return reply
+      .type('text/html')
+      .send(
+        html(
+          `<h1>${escape(p.name)} — certificates</h1><p>Product coverage is separate from shipped lot evidence shown on your order.</p>${coverage.state === 'reconciling' ? '<p>COA quantities are being reconciled</p>' : ''}<ul>${coverage.reports.map((d) => `<li>${escape(d.title)}${d.quantity === null ? '' : ` — covers ${d.quantity} ${escape(p.sellingUnit)}`} · <a href="/coa/${d.publicId}/view">View</a> · <a href="/coa/${d.publicId}/download">Download</a></li>`).join('')}</ul>${!coverage.reports.length ? '<p>COA not yet available</p>' : ''}`,
+        ),
+      );
+  });
 }
